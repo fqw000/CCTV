@@ -1,0 +1,1006 @@
+{
+  "availableFns": [
+    "_CNTV_InitPlayer",
+    "_CNTV_UnInitPlayer",
+    "_CNTV_UpdatePlayer",
+    "_CNTV_jsdecLive0",
+    "_CNTV_jsdecLive1",
+    "_CNTV_jsdecLive2",
+    "_CNTV_jsdecLive3",
+    "_CNTV_jsdecLive4",
+    "_CNTV_jsdecLive5",
+    "_CNTV_jsdecLive6",
+    "_CNTV_jsdecLive7",
+    "_CNTV_jsdecLive8",
+    "_CNTV_jsdecVOD0",
+    "_CNTV_jsdecVOD1",
+    "_CNTV_jsdecVOD2",
+    "_CNTV_jsdecVOD3",
+    "_CNTV_jsdecVOD4",
+    "_CNTV_jsdecVOD5",
+    "_CNTV_jsdecVOD6",
+    "_CNTV_jsdecVOD7",
+    "_CNTV_jsdecVOD8",
+    "_GetAudioARG",
+    "_GetDecryptAudio"
+  ],
+  "callCount": 200,
+  "calls": [
+    {
+      "fn": "_CNTV_InitPlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive7",
+      "args": [
+        7892584,
+        7896432,
+        25,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive6",
+      "args": [
+        7892584,
+        7896432,
+        25,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive4",
+      "args": [
+        7892584,
+        7896432,
+        25,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive0",
+      "args": [
+        7892584,
+        7896432,
+        25,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        25,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        39113,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        26899,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        10031,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        2860,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        238,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        3692,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        3913,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        419,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        19883,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        6486,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        2697,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        334,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        367,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        2488,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        287,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        216,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        12992,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        3096,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        1859,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        257,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        230,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        2869,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        297,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        208,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        13018,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        3836,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        273,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        270,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        1933,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        325,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        273,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        14598,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        3517,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        2555,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        247,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        297,
+        19
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ]
+    }
+  ],
+  "vmpTags": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+  ]
+}

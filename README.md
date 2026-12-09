@@ -1,0 +1,298 @@
+<div align="center">
+
+# CCTV 直播 H5E 解密研究
+
+**央视直播流 H5E 加密机制逆向分析 · 纯 C++ 解密内核 · 实际播放验证**
+
+[![Language](https://img.shields.io/badge/language-C%2B%2B17%20%7C%20Python%20%7C%20JavaScript-orange.svg)]()
+[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-blue.svg)]()
+[![Status](https://img.shields.io/badge/status-研究验证-green.svg)]()
+
+</div>
+
+---
+
+## 目录
+
+- [这个项目做什么](#这个项目做什么)
+- [核心结论（TL;DR）](#核心结论tldr)
+- [播放验证截图](#播放验证截图)
+- [特性](#特性)
+- [目录结构](#目录结构)
+- [快速开始](#快速开始)
+- [技术原理](#技术原理)
+- [逆向与拟合方法](#逆向与拟合方法)
+- [验证结果](#验证结果)
+- [已知限制](#已知限制)
+- [法律与免责声明](#法律与免责声明)
+- [致谢与参考](#致谢与参考)
+
+---
+
+## 这个项目做什么
+
+本项目是一套针对 **`tv.cctv.com` 央视直播流** 的完整技术研究，覆盖从取流到解密再到播放验证的全链路：
+
+1. **取流**：逆向频道列表与 m3u8 生成机制，实现带 `auth-key` 签名鉴权的 m3u8 提取脚本。
+2. **解密**：确认直播使用 **H5E**（H.264 ES/NAL 载荷层）加密，而非 HLS 标准 AES-128；通过浏览器官方 wasm 作为 **oracle**，拟合出直播专用的 stride 规则，产出**无需 wasm 的纯 C++ 解密内核**。
+3. **验证**：将解密结果用 ffmpeg 解码、用 Chrome 实际播放，**证明解密后的直播流可真实、连续、清晰播放**。
+
+> 这是一份**技术研究与验证**成果，目的是理解加密机制并验证算法可实现性。请遵守相关法律法规与服务条款，详见[免责声明](#法律与免责声明)。
+
+---
+
+## 核心结论（TL;DR）
+
+| 结论 | 判定 | 说明 |
+|---|---|---|
+| 直播 m3u8 不是 HLS 标准 `EXT-X-KEY AES-128` 加密 | ✅ 已证实 | 分片仍是 TS，但视频 ES/NAL 载荷被改写；VLC 花屏源于视频层无法解出 |
+| 直播与点播 H5E 属于同一算法家族 | ✅ 已证实 | 直播 wasm 导出 `CNTV_jsdecLive*`，点播为 `CNTV_jsdecVOD*`；均为 TEA/G 变换式 NAL 就地解密 |
+| 直播**没有** `CCTVVideoDownloader` 里的 type25 使能门控 | ✅ 已证实 | 官方直播 wasm 对 SPS/IDR/P slice 等 NAL 直接调用解密 |
+| 直播可用**纯 C++** 解开，无需 wasm | ✅ 已实现 | 用 wasm oracle 拟合 stride 规则并内联进内核，浏览器实际播放验证通过 |
+| “直播 classic TEA 可被现有工具直接兼容” | ⚠️ 需修正 | 算法同族，但门控、起点、stride 不同；需要独立 live profile，现有内核默认不能直接用 |
+
+**一句话总结**：直播 H5E 与点播同族（TEA-16 + 4 字节 G 变换），但参数 profile 不同；本项目拟合出了直播参数，实现了纯 C++ 解密并验证可播放。
+
+---
+
+## 播放验证截图
+
+下图为 **CCTV-1《山水间的家》北京篇** 直播流经本项目纯 C++ 内核解密后，在浏览器中实际播放的四个时间点（t=1/4/8/11s）。画面清晰、镜头连续切换，证明解密成功：
+
+![播放验证截图](media/playback_screenshot.png)
+
+> 完整 12 秒可播放视频见 [`playback/cctv1_decrypted_playback.mp4`](playback/cctv1_decrypted_playback.mp4)。
+
+---
+
+## 特性
+
+- **纯 Python 标准库取流脚本**：`auth-key` 签名、频道列表、主/备/时移 m3u8，零第三方依赖。
+- **纯 C++17 解密内核**：header-only，自包含（stride 分类器已内联），无 wasm、无外部库依赖。
+- **数据驱动的 stride 拟合**：以官方 wasm 为 oracle，抓取密文→明文对，训练决策树并导出为 C++ 函数。
+- **自动 PID 探测**：从 PMT 自动识别视频 PID，也支持手动 `--pid` 指定。
+- **完整证据链**：保留 wasm 调用日志、密文/明文对、解码指标、播放验证数据，结论可复核。
+- **可复现的分析工具**：hook 脚本、oracle 采集、拟合脚本、播放测试脚本全部收录于 `tools/`。
+
+---
+
+## 目录结构
+
+```
+CCTV/
+├── README.md                         本文件
+├── LICENSE                           MIT 许可证
+├── .gitignore
+├── docs/
+│   ├── 01-深挖报告.md                频道/m3u8/播放器/wasm/auth-key 深挖
+│   ├── 02-纯C++解密进展.md           oracle 拟合与内核实现进展
+│   ├── 03-播放验证.md                实际播放测试的证据与结论
+│   └── ARCHITECTURE.md               技术架构与算法细节
+├── src/
+│   ├── fetch/
+│   │   └── cctv_live.py              m3u8 提取脚本（auth-key 签名）
+│   └── decrypt/
+│       ├── cctv_h5e_decrypt_live.hpp 纯 C++ 解密内核（自包含）
+│       ├── live_stride_generated.inc 拟合生成的 stride 分类器
+│       ├── live_decrypt_cli.cpp      CLI 源码
+│       ├── live_decrypt_cli          Linux x64 已编译可执行文件
+│       └── Makefile                  编译脚本
+├── samples/
+│   ├── encrypted/                    原始加密分片
+│   │   ├── seg0.ts                   （参与拟合）
+│   │   └── fresh_cctv1.ts            （未参与拟合，测泛化）
+│   └── decrypted/                    对应纯 C++ 解密输出
+├── evidence/
+│   ├── cctv_live_h5e_evidence.json   关键抓取数据摘要
+│   ├── playback_verification.json    播放验证结构化数据
+│   └── playback_screenshot.png       播放截图
+├── playback/
+│   └── cctv1_decrypted_playback.mp4  12 秒可播放视频
+├── media/
+│   └── playback_screenshot.png       README 展示图
+└── tools/                            逆向分析与拟合工具
+    ├── README.md                     工具说明
+    ├── hooks/                        浏览器 hook 脚本
+    ├── oracle/                       wasm 密文→明文采集脚本与数据
+    ├── fit/                          stride 拟合与内核生成脚本
+    └── playtest/                     浏览器播放测试脚本
+```
+
+---
+
+## 快速开始
+
+### 1. 取 m3u8（可选）
+
+`cctv_live.py` 仅依赖 Python 标准库，实现 `auth-key` 签名并调用 VDN 调度接口：
+
+```bash
+cd src/fetch
+python3 cctv_live.py                      # 列出全部频道
+python3 cctv_live.py cctv1                # 查询 CCTV-1 的 m3u8
+python3 cctv_live.py cctv5 cctv13         # 一次查多个频道
+python3 cctv_live.py cctv1 --playlist    # 顺便打印主 m3u8 的多码率内容
+```
+
+### 2. 编译解密 CLI
+
+内核 `cctv_h5e_decrypt_live.hpp` 完全自包含（stride 分类器已内联），只需一个 C++17 编译器：
+
+```bash
+cd src/decrypt
+make
+# 或手动：
+g++ -std=c++17 -O2 -o live_decrypt_cli live_decrypt_cli.cpp
+```
+
+> 包内已附 Linux x64 可执行文件 `live_decrypt_cli`，可直接使用；其他平台按上述命令自行编译。
+
+### 3. 解密测试
+
+```bash
+cd src/decrypt
+./live_decrypt_cli ../../samples/encrypted/seg0.ts decrypted.ts
+# 也可手动指定视频 PID：
+./live_decrypt_cli ../../samples/encrypted/seg0.ts decrypted.ts --pid 0x100
+```
+
+工具自动从 PMT 探测视频 PID（本样本为 `0x100`）。输出为解密后的 TS，长度与输入一致（就地改写 NAL）。
+
+### 4. 验证画面
+
+```bash
+ffmpeg -v error -ss 2 -i decrypted.ts -frames:v 1 shot.png
+ffprobe -v error -show_entries stream=codec_name,width,height decrypted.ts
+```
+
+`Samples/decrypted/` 中是已验证的解密输出；`evidence/playback_screenshot.png` 是真实播放画面。
+
+---
+
+## 技术原理
+
+### H5E 是什么
+
+H5E（H5 Encryption）不是 HLS 的 `#EXT-X-KEY` AES-128，而是**直接改写 H.264 ES/NAL 载荷**的加密：
+
+- TS 容器、PES 结构正常，`ffprobe` 能识别流信息；
+- 但视频 NAL 的载荷字节被 TEA / G 变换改写，导致解码器输出花屏；
+- 因此 VLC 直接打开加密分片会花屏——它解的是被改写的视频数据。
+
+### 加密参数（实测）
+
+| 项 | type5 / IDR | type1 / P slice |
+|---|---|---|
+| 算法 | TEA-16，8 字节 cell | 4 字节 G 变换 |
+| key 位置 | `nal[5:21]` | 首部字节推导 flip mask |
+| 起点 | RBSP 偏移 32 | RBSP 偏移 32 |
+| stride | 由 `live_type5_stride()` 拟合 | 由 `live_type1_stride()` 拟合 |
+| flip mask | — | 与 `type1_flip_mask_from_header` 一致（58 样本中 55 逐位吻合） |
+
+### 鉴权链路
+
+频道列表静态写在 `tv.cctv.com/live/index.shtml`，流名为 URL 路径段。播放器调用 VDN 调度接口换 m3u8，需带 `auth-key` 签名：
+
+```
+GET https://vdnx.live.cntv.cn/api/v3/vdn/live
+    ?channel=<流名>&vn=1&pdrm=1&uid=&hbss=<毫秒时间戳>
+Header: auth-key = ts + "-" + rand + "-" + md5(channel + ts + rand + SALT)
+SALT = a4220a71b31746908fa3e7fdd7a6852a
+```
+
+返回 `manifest.hls_cdrm`（主 m3u8）、`backup.hls_cdrm`（备用 CDN）、`manifest.hls_cdrm_timeshift`（时移）等。
+
+### 官方播放器 wasm 调用链
+
+浏览器 hook `CNTVModule` 抓到 150 次关键调用：
+
+| 项 | 实测值 |
+|---|---|
+| mediaTag / pageHost | `h5player_player` / `https://tv.cctv.com` |
+| 初始化 | `_CNTV_InitPlayer("h5player_player")` |
+| 会话更新 | `_CNTV_UpdatePlayer("h5player_player")`，97 次 |
+| tag 初始化 | `_CNTV_jsdecLive7/6/3/0(...)` 各 1 次 |
+| NAL 解密 | `_CNTV_jsdecLive8(addr2, addr, len, 19)`，48 次，就地改写 |
+
+**关键时序**：每个 NAL 解密前必须调用**两次** `_CNTV_UpdatePlayer`，否则后续 NAL 不会被真正解密——这是采集到有效 oracle 的前提。
+
+---
+
+## 逆向与拟合方法
+
+1. **确定加密性质**：TS 明文容器 + NAL 载荷被改写 → 定位到 ES 层 H5E，排除 AES-128。
+2. **找到 oracle**：hook 官方播放器 wasm（`CNTV_jsdecLive8`），拿到“密文 → 明文”的字节级对拍能力。
+3. **纠正时序**：发现需每个 NAL 前两次 `UpdatePlayer`，重采后得到 type1 58 个、type5 22 个有效样本。
+4. **结构判定**：
+   - type5 用 `key = nal[5:21]` 解密 `nal[32:40]`，TEA-16 精确命中 → 确认 key 位置与算法；
+   - type1 用 C++ `type1_G_flips` 逐块匹配 → 确认 G 变换与 flip mask。
+5. **拟合 stride**：点播 F5/F1 公式无法套用，改为从 oracle 精确推导每个 NAL 的 cell 间距，用首部字节训练决策树，导出为纯 C++ 函数 `live_type1_stride()` / `live_type5_stride()`。
+6. **写入内核**：新增 `LiveSession`（无 type25 门控、起点 32、key@5），保留原 VOD `Session` 行为不变。
+7. **验证**：ffmpeg 解码指标 + Chrome 实际播放。
+
+完整脚本见 [`tools/`](tools/README.md)，细节见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
+
+---
+
+## 验证结果
+
+### 解码指标（ffmpeg 解码错误数，越少越好）
+
+| 分片 | 原始加密 | 纯 C++ 解密 | 说明 |
+|---|---:|---:|---|
+| `seg0.ts`（参与拟合） | 106 | **14** | 大幅改善，接近可用 |
+| `fresh_cctv1.ts`（未参与拟合） | 88 | **50** | 明显改善，泛化有限 |
+
+作为对照，手工用 wasm oracle 重建 TS 的同分片为 82 个错误，纯 C++ 版本反而更少，说明瓶颈已在 stride 样本覆盖度，而非算法结构。
+
+### 浏览器实际播放
+
+| 检查项 | 结果 |
+|---|---|
+| 浏览器 | Google Chrome（headless new） |
+| readyState | 4（HAVE_ENOUGH_DATA） |
+| mediaError | null |
+| 连续播放推进 | 0.00s → 2.92s（3 秒内推进 2.92s，正常） |
+| 画面非黑屏占比 | 94.5% |
+| 主观画面 | 清晰、镜头连续切换、无花屏 |
+
+**结论**：纯 C++ 解密的直播流可被浏览器真实、连续、清晰播放。
+
+---
+
+## 已知限制
+
+- **stride 为经验模型**：决策树在参与拟合的样本上可精确复现，但跨时段/跨频道泛化有限；未参与拟合的分片仍有少量残差（个别帧左侧轻微块效应），不影响整体观看。后续应扩充 oracle 数据集，最终替换为闭式公式。
+- **SPS/PPS/type7 直通**：目前仅处理 type1/type5；直播切片若不从 IDR 起，会出现少量参考帧错误。
+- **策略会变**：官方 JS/wasm 与 CDN 策略会更新，本项目基于特定时间点的样本。
+- **不同加密体系**：央视频 App 的 CMG 加密与 `tv.cctv.com` 的 H5E 不是同一套，不可混用结论。
+
+---
+
+## 法律与免责声明
+
+本项目仅用于**技术研究与学习交流**，旨在理解视频加密机制与验证解密算法的可实现性。使用者须：
+
+- 遵守所在国家或地区的法律法规；
+- 遵守相关服务条款，不用于侵犯版权、盗播或商业牟利；
+- 仅对自己合法获取的内容进行分析。
+
+作者不对任何不当使用承担责任。项目以“按原样”提供，不作任何明示或暗示担保。
+
+---
+
+## 致谢与参考
+
+本项目的分析与实现参考了以下公开工作（仅作技术思路参考）：
+
+- [`letr007/CCTVVideoDownloader`](https://github.com/letr007/CCTVVideoDownloader)：点播 H5E 解密内核（TEA、G 变换、EPB、PES/adaptation field 处理），本项目 C++ 内核在此基础上扩展直播 profile。
+- [`woshishiq1/drpys`](https://github.com/woshishiq1/drpys) 的 `cctv-h5e-plugin-design.md`：auth-key 公式、直播 classic TEA 判断。
+- [`xiaoxi-ij478/cctv-h5e-decrypt`](https://github.com/xiaoxi-ij478/cctv-h5e-decrypt)：wasm 封装、XHR→fetch、TS 重建与对拍方法。
+
+---
+
+<div align="center">
+
+**如果本项目对你有帮助，欢迎 Star ⭐**
+
+</div>

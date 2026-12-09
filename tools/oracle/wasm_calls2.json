@@ -1,0 +1,1460 @@
+{
+  "calls": [
+    {
+      "fn": "_CNTV_InitPlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 1707764962,
+      "retHex": "0x65ca6ce2",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 1707764962,
+      "retHex": "0x65ca6ce2",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 1707764962,
+      "retHex": "0x65ca6ce2",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive7",
+      "args": [
+        7892584,
+        7896432,
+        25,
+        19
+      ],
+      "ret": 25,
+      "retHex": "0x19"
+    },
+    {
+      "fn": "_CNTV_jsdecLive6",
+      "args": [
+        7892584,
+        7896432,
+        25,
+        19
+      ],
+      "ret": 25,
+      "retHex": "0x19"
+    },
+    {
+      "fn": "_CNTV_jsdecLive3",
+      "args": [
+        7892584,
+        7896432,
+        25,
+        19
+      ],
+      "ret": 25,
+      "retHex": "0x19"
+    },
+    {
+      "fn": "_CNTV_jsdecLive0",
+      "args": [
+        7892584,
+        7896432,
+        25,
+        19
+      ],
+      "ret": 25,
+      "retHex": "0x19"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        25,
+        19
+      ],
+      "ret": 25,
+      "retHex": "0x19"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        71363,
+        19
+      ],
+      "ret": 71363,
+      "retHex": "0x116c3"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        25006,
+        19
+      ],
+      "ret": 25006,
+      "retHex": "0x61ae"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        2605,
+        19
+      ],
+      "ret": 2605,
+      "retHex": "0xa2d"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        1400,
+        19
+      ],
+      "ret": 1400,
+      "retHex": "0x578"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        683,
+        19
+      ],
+      "ret": 683,
+      "retHex": "0x2ab"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        777,
+        19
+      ],
+      "ret": 777,
+      "retHex": "0x309"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        1100,
+        19
+      ],
+      "ret": 1100,
+      "retHex": "0x44c"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        762,
+        19
+      ],
+      "ret": 762,
+      "retHex": "0x2fa"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        641,
+        19
+      ],
+      "ret": 641,
+      "retHex": "0x281"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        21601,
+        19
+      ],
+      "ret": 21601,
+      "retHex": "0x5461"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        1977,
+        19
+      ],
+      "ret": 1977,
+      "retHex": "0x7b9"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        1467,
+        19
+      ],
+      "ret": 1467,
+      "retHex": "0x5bb"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        661,
+        19
+      ],
+      "ret": 661,
+      "retHex": "0x295"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        764,
+        19
+      ],
+      "ret": 764,
+      "retHex": "0x2fc"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        895,
+        19
+      ],
+      "ret": 895,
+      "retHex": "0x37f"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        564,
+        19
+      ],
+      "ret": 564,
+      "retHex": "0x234"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        551,
+        19
+      ],
+      "ret": 551,
+      "retHex": "0x227"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        11631,
+        19
+      ],
+      "ret": 11631,
+      "retHex": "0x2d6f"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        2136,
+        19
+      ],
+      "ret": 2136,
+      "retHex": "0x858"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        993,
+        19
+      ],
+      "ret": 993,
+      "retHex": "0x3e1"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        574,
+        19
+      ],
+      "ret": 574,
+      "retHex": "0x23e"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        595,
+        19
+      ],
+      "ret": 595,
+      "retHex": "0x253"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        1141,
+        19
+      ],
+      "ret": 1141,
+      "retHex": "0x475"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        611,
+        19
+      ],
+      "ret": 611,
+      "retHex": "0x263"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        743,
+        19
+      ],
+      "ret": 743,
+      "retHex": "0x2e7"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        11454,
+        19
+      ],
+      "ret": 11454,
+      "retHex": "0x2cbe"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        4866,
+        19
+      ],
+      "ret": 4866,
+      "retHex": "0x1302"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        2466,
+        19
+      ],
+      "ret": 2466,
+      "retHex": "0x9a2"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        1077,
+        19
+      ],
+      "ret": 1077,
+      "retHex": "0x435"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        1157,
+        19
+      ],
+      "ret": 1157,
+      "retHex": "0x485"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        2196,
+        19
+      ],
+      "ret": 2196,
+      "retHex": "0x894"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        1034,
+        19
+      ],
+      "ret": 1034,
+      "retHex": "0x40a"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        1040,
+        19
+      ],
+      "ret": 1040,
+      "retHex": "0x410"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        35563,
+        19
+      ],
+      "ret": 35563,
+      "retHex": "0x8aeb"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        9767,
+        19
+      ],
+      "ret": 9767,
+      "retHex": "0x2627"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        4965,
+        19
+      ],
+      "ret": 4965,
+      "retHex": "0x1365"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        3902,
+        19
+      ],
+      "ret": 3902,
+      "retHex": "0xf3e"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        26849,
+        19
+      ],
+      "ret": 26849,
+      "retHex": "0x68e1"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        10642,
+        19
+      ],
+      "ret": 10642,
+      "retHex": "0x2992"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        7105,
+        19
+      ],
+      "ret": 7105,
+      "retHex": "0x1bc1"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        2937,
+        19
+      ],
+      "ret": 2937,
+      "retHex": "0xb79"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        3368,
+        19
+      ],
+      "ret": 3368,
+      "retHex": "0xd28"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        7594,
+        19
+      ],
+      "ret": 7594,
+      "retHex": "0x1daa"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        4064,
+        19
+      ],
+      "ret": 4064,
+      "retHex": "0xfe0"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        3591,
+        19
+      ],
+      "ret": 3591,
+      "retHex": "0xe07"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        27627,
+        19
+      ],
+      "ret": 27627,
+      "retHex": "0x6beb"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    },
+    {
+      "fn": "_CNTV_jsdecLive8",
+      "args": [
+        7892584,
+        7896432,
+        11102,
+        19
+      ],
+      "ret": 11102,
+      "retHex": "0x2b5e"
+    },
+    {
+      "fn": "_CNTV_UpdatePlayer",
+      "args": [
+        7892584
+      ],
+      "ret": 2009758951,
+      "retHex": "0x77ca7ce7",
+      "str0": "h5player_player"
+    }
+  ],
+  "hasInst": true,
+  "heapLen": 16777216
+}

@@ -1,0 +1,49 @@
+{
+  "scope": "央视直播 H5E 深挖：基于已保存的浏览器 hook 与字节对拍结果整理的证据摘要",
+  "wasm_calls": {
+    "source": "wasm_calls2.json",
+    "total_calls": 150,
+    "function_distribution": {
+      "_CNTV_InitPlayer": 1,
+      "_CNTV_UpdatePlayer": 97,
+      "_CNTV_jsdecLive7": 1,
+      "_CNTV_jsdecLive6": 1,
+      "_CNTV_jsdecLive3": 1,
+      "_CNTV_jsdecLive0": 1,
+      "_CNTV_jsdecLive8": 48
+    },
+    "media_tag": "h5player_player",
+    "page_host": "https://tv.cctv.com",
+    "jsdec_live8_signature": "_CNTV_jsdecLive8(addr2, addr, len, 19)",
+    "first_live8_lengths": [25, 71363, 25006, 2605, 1400, 683, 777, 1100, 762, 641],
+    "return_equals_input_length": true
+  },
+  "byte_level_decryption": {
+    "source": "wasm_decrypt_result.json",
+    "samples": [
+      {"nal_type": 5, "len": 31805, "ret": 31806, "first_diff": 32, "diff_count": 1208, "cell_pattern": "8-byte TEA cell"},
+      {"nal_type": 1, "len": 26228, "ret": 26229, "first_diff": 32, "diff_count": 483, "cell_pattern": "4-byte G-transform cell"},
+      {"nal_type": 1, "len": 5051, "ret": 5052, "first_diff": 32, "diff_count": 115, "cell_pattern": "4-byte G-transform cell"}
+    ],
+    "observed_stride": {
+      "type5": [142],
+      "type1": [138, 170, 172, 203, 221]
+    },
+    "first_32_bytes_unchanged": true
+  },
+  "cpp_kernel_comparison": {
+    "source": "CCTVVideoDownloader/src/core/src/crypto/cctv_h5e_decrypt.hpp",
+    "type25_gate": "shouldDecrypt = len >= 2 && nal[1] == 1",
+    "decrypt_scope": "only nal type 1 and 5 when shouldDecrypt is true",
+    "f5_f1_base": [160, 192, 224, 256, 288, 320],
+    "classic_start": 32,
+    "classic_stride": 80,
+    "live_wasm_has_type25_gate": false,
+    "default_compatibility_with_live": false
+  },
+  "delivery_files": [
+    "/workspace/cctv_live.py",
+    "/workspace/CCTV直播H5E深挖报告.md",
+    "/workspace/cctv_live_h5e_evidence.json"
+  ]
+}
