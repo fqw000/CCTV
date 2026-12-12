@@ -20,6 +20,11 @@
 - [特性](#特性)
 - [目录结构](#目录结构)
 - [快速开始](#快速开始)
+- [接口清单（速查）](#接口清单速查)
+- [节目单与回放](#节目单与回放)
+- [完整接口手册](docs/06-接口清单与调试手册.md)
+- [维护手册](docs/07-维护手册.md)
+- [阶段进展](docs/08-阶段进展总结.md)
 - [技术原理](#技术原理)
 - [逆向与拟合方法](#逆向与拟合方法)
 - [验证结果](#验证结果)
@@ -92,10 +97,15 @@ CCTV/
 │   ├── 03-播放验证.md                实际播放测试的证据与结论
 │   ├── 04-花屏问题诊断.md            花屏根因诊断（阶段性）
 │   ├── 05-花屏根因确定与解决.md      最终结论：开头缺参考帧 + 裁剪方案（重要）
+│   ├── 06-接口清单与调试手册.md      全部接口：URL/请求头/认证/参数/响应/curl 示例
+│   ├── 07-维护手册.md                接口维护与认证体系维护方式
+│   ├── 08-阶段进展总结.md            本地测试通过结论 + EPG/回放新增
 │   └── ARCHITECTURE.md               技术架构与算法细节
 ├── src/
 │   ├── fetch/
-│   │   └── cctv_live.py              m3u8 提取脚本（auth-key 签名）
+│   │   ├── cctv_live.py              m3u8 提取脚本（auth-key 签名）
+│   │   ├── bk.py                     BK 明文通道（TEA/cKey，免解密直接 1080p）
+│   │   └── cctv_epg.py               节目单(EPG) + 回放(timeshift) 查询
 │   └── decrypt/
 │       ├── cctv_h5e_decrypt_live.hpp 纯 C++ 解密内核（自包含）
 │       ├── live_stride_generated.inc 拟合生成的 stride 分类器
@@ -174,6 +184,70 @@ ffprobe -v error -show_entries stream=codec_name,width,height decrypted.ts
 ```
 
 `Samples/decrypted/` 中是已验证的解密输出；`evidence/playback_screenshot.png` 是真实播放画面。
+
+---
+
+## 接口清单（速查）
+
+全链路共 6 个接口，详细说明（请求头、认证算法、参数表、响应结构、curl 示例）见
+[`docs/06-接口清单与调试手册.md`](docs/06-接口清单与调试手册.md)。
+
+| # | 接口 | 域名 | 作用 | 认证 | 加密 |
+|---|---|---|---|---|---|
+| 1 | VDN 直播调度 | `vdnx.live.cntv.cn` | 换直播主 m3u8 | `auth-key` 签名 | H5E |
+| 2 | 直播 m3u8 / 分片 | `*.bdydns.com` / `*.volcfcdn.com` | 拉直播流 | URL 内嵌签名 | H5E |
+| 3 | **BK playurl** | `bkliveinfo.ysp.cctv.cn` | 换明文 HLS 地址 | `cKey`（TEA 构造） | **明文** |
+| 4 | **BK m3u8 / 分片** | `*.ysp.cctv.cn` | 拉明文流 | URL 内嵌 | **明文** |
+| 5 | EPG 节目单 | `api.cntv.cn` | 按频道+日期查节目单 | 无 | 明文 JSON |
+| 6 | 回放时移 m3u8 | VDN 同域 | 按时间点拉历史流 | `auth-key` 签名 | H5E |
+
+**选路建议**：
+
+- **直播优先走 BK 明文通道**（接口 3、4）——解码错误 0，VLC / TiviMate / APK 原生可播，无需解密；
+- VDN（1、2）与回放（6）是 H5E 加密线路，必须经本项目解密内核，否则花屏；
+- EPG（5）完全公开，无认证。
+
+```bash
+# 明文通道（推荐）：换 playurl + 拉 m3u8
+cd src/fetch && python3 -c "import bk; print(bk.playurls('cctv5')[0])"
+```
+
+### 认证体系两套
+
+| 体系 | 用在哪 | 算法 | 常量 |
+|---|---|---|---|
+| `auth-key` | 接口 1、2、6 | `ts-rand-md5(channel+ts+rand+SALT)` | `SALT = a4220a71b31746908fa3e7fdd7a6852a` |
+| `cKey` | 接口 3、4 | TEA-16 构造，随 `pid/sid/defn` 变化 | 4 个 TEA 常量与 key 表，见 `src/fetch/bk.py` |
+
+两套**互不通用**：接口 3 拿到的是明文地址，不需要再带 `auth-key`；接口 1 拿到的是 H5E 地址，`auth-key` 只用于调度，分片地址自身已内嵌签名。
+
+---
+
+## 节目单与回放
+
+央视官网节目单页面的数据来自 `api.cntv.cn/epg/getEpgInfoByChannelNew`（从页面 `getEpgById()` 提取）。
+回放不使用独立接口，而是复用 VDN 的**时移线路**：在 `hls_cdrm_timeshift` 地址后追加 `begintimeabs=<节目开始时间戳>` 即可定位到历史时段。
+
+```bash
+cd src/fetch
+python3 cctv_epg.py list                         # 列出支持的频道
+python3 cctv_epg.py epg cctv5                    # 今天的节目单
+python3 cctv_epg.py epg cctv5 2026-12-12         # 指定日期
+python3 cctv_epg.py epg cctv5 --now              # 只看当前/未来节目
+python3 cctv_epg.py replay cctv5 2026-12-12      # 列出可回看节目 + 回放 m3u8
+python3 cctv_epg.py replay cctv5 --pick 3        # 第 3 个节目的回放地址详情
+```
+
+输出示例（`epg`）：
+
+```text
+2026-12-12  CCTV-5 体育
+  00:00-00:30  体育新闻
+  00:30-02:00  实况录像-2026年世界羽联世界巡回赛总决赛 1
+  ...
+```
+
+> **注意**：回放 m3u8 走 `hls_cdrm_timeshift`，属 **H5E 加密线路**，VLC 直接打开会花屏，需配合 `src/decrypt` 的解密内核；`cctv_epg.py` 已封装取址与 `auth-key`，只负责拿到地址。回看范围通常为最近 7 天。
 
 ---
 
@@ -275,6 +349,8 @@ SALT = a4220a71b31746908fa3e7fdd7a6852a
 - **SPS/PPS/type7 直通**：目前仅处理 type1/type5；直播切片若不从 IDR 起，会出现少量参考帧错误。
 - **策略会变**：官方 JS/wasm 与 CDN 策略会更新，本项目基于特定时间点的样本。
 - **不同加密体系**：央视频 App 的 CMG 加密与 `tv.cctv.com` 的 H5E 不是同一套，不可混用结论。
+- **BK 明文通道也会变**：`bkliveinfo` 的 `cKey` 构造与 TEA 常量可能随版本更新；失效时按 [`docs/07-维护手册.md`](docs/07-维护手册.md) 的排查顺序处理（先看 playurl 是否 200，再看 playlist 是否 403，最后核对常量）。
+- **CDN 存在间歇性 IP 级限流**：playlist 偶发 403 属正常，换一次 `cKey` 通常会切到另一节点恢复；脚本已内置重试与旧缓存回退。
 
 ---
 
