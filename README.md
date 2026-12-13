@@ -160,15 +160,16 @@ CCTV/
 ## TV 端 APK（`app-tv/`）
 
 本仓库除了 PC 端的解密研究，还包含一个**能装在电视上的完整播放器**：
-`app-tv/`，93 KB、零第三方依赖、零 NDK、零图片，小米电视 4A / Android 6.0.1 实测可运行。
+`app-tv/`，单 Activity + 纯 `Canvas` 自绘，小米电视 4A / Android 6.0.1（API 23）实测可运行。
 
 | 维度 | 说明 |
 |---|---|
-| 频道 | **52 路**（央视 26 + 卫视 26），全部 1920×1080 明文 HLS |
-| 线路 | BK 明文通道为主（绕开 H5E），VDN 官网线路兜底，H5E 解密做第三重 |
+| 版本 | **V10.25**（`versionCode 35`），真机连续换台 BK 一次取票成功、1920×1080 首帧 |
+| 频道 | **52 路**（央视 26 + 卫视 26） |
+| 线路 | `0=BK 优先 / H5E 兜底`、`1=仅官网`；BK 明文通道为主，IjkPlayer 软解兜底 |
+| 网络 | 原版 DNSPod HTTPDNS + **官方调度池 `s.yangshipin.cn`**，根治节点级 `403(403666)` |
 | 界面 | 五屏纯 `Canvas` 自绘（首页/频道/指南/播放/设置），遥控器焦点状态机 |
-| 体积 | APK 93 KB，dex 126 KB |
-| 代码 | 19 个 Java 文件 / 5471 行 |
+| 产物 | `cctv-live.apk`（含 IjkPlayer armeabi-v7a 软解内核），可由 CI 自动构建 |
 
 ### 它解决了什么
 
@@ -176,26 +177,30 @@ C++ 解密内核解决的是「**拿到明文 TS**」，TV 端解决的是「**�
 两者是不同问题：分片时间戳要重写、播放器会被反复重建、CDN 会 403、老系统 IPv6 不可路由……
 这些坑在 `app-tv/docs/COMBAT-LOG.md` 里逐条记录了。
 
-### 当前状态（重要）
+### 当前状态（V10.25）
 
-**V10.9 在真机上播放未通**：家庭宽带的 IPv4 出口被 CDN 全量回源拒绝（`403(403666)`），
-而同一网络的 PC（IPv6 出口）跑诊断台是 40/52 通过。根因锁定在协议族 ——
-`Http.java` 在 V10.1 为绕开「IPv6 不可路由」把 AAAA 全丢弃了，需要改成双栈。
-详细的证据链与实现方案见 `app-tv/README.md` 第十七节与 `app-tv/docs/HANDOVER.md` 第 9 节。
+早期 V10.9 的 `403` 一度被误判为「协议族」问题；实测证伪后，最终定位到**节点池来源**：
+原版用官方调度域名 `s.yangshipin.cn` 拿健康节点，我们此前只查三家 CDN 域名自身 DNS，
+被调度到 `221.204.10.x` 被拒节点。V10.25 接入同一调度池，冷启动首帧约 3.8s，连续 7 次换台
+全部 BK 成功，无一次降级 H5E。证据链见
+[`V10.25-FIX.md`](app-tv/docs/V10.25-FIX.md) 与
+[`官方取流链路移植可行性评估.md`](app-tv/docs/官方取流链路移植可行性评估.md)。
 
 ### 上手
 
 ```bash
 cd app-tv
-bash tools/check-env.sh          # 环境自检（JDK / SDK / adb / Python）
-python3 tools/ysp_probe.py cctv1 # 先验证网络侧（不装包）
-bash build.sh                    # 构建
+bash build.sh                    # 本机构建（需 JDK11 + Android SDK；见 HANDOVER）
 adb connect <电视IP>:5555
 adb install -r cctv-live.apk
 ```
 
+也可以直接用 GitHub Actions 云端构建：推送到 `main` 后自动产出 APK，
+在 Actions 运行页的 Artifacts 下载，或推送 `v*` tag 自动发 Release。详见
+**[`app-tv/docs/CI-BUILD.md`](app-tv/docs/CI-BUILD.md)**。
+
 完整交接资料：**[`app-tv/docs/HANDOVER.md`](app-tv/docs/HANDOVER.md)**
-（环境搭建、adb 连电视、代码地图、调试工作流、18 条坑点、下一步 TODO）。
+（环境搭建、adb 连电视、代码地图、调试工作流、坑点记录、CI 说明）。
 
 ---
 

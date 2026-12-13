@@ -1,5 +1,14 @@
-# 交接手册 · CCTV 直播 TV 版（V10.9）
+# 交接手册 · CCTV 直播 TV 版（V10.25）
 
+> **✅ 当前状态（2026-12-14，V10.25）**：播放链路已打通。冷启动首帧约 3.8s，连续 7 次换台
+> BK 第 1 次取票成功、1920×1080，无降级 H5E。关键改动是接入官方调度池 `s.yangshipin.cn`
+> 根治节点级 `403(403666)`，并缩短 H5E→BK 回切。证据与改动见 [`V10.25-FIX.md`](V10.25-FIX.md)、
+> [`官方取流链路移植可行性评估.md`](官方取流链路移植可行性评估.md)。
+> 下方 V10.10/V10.11 的告警是当时的历史更新，第 9 节「双栈改造」方向已被证伪，仅作存档。
+>
+> **🤖 云端自动构建**：推送 `main` 或打 `v*` tag 后 GitHub Actions 自动构建签名 APK，
+> 配置与排错见 [`CI-BUILD.md`](CI-BUILD.md)。
+>
 > **⚠️ V10.10 实测更新（2026-12-13）**：本篇第 9 节"V10.10 双栈改造"的方向**已被实测证伪**——
 > 当前 IPv4/IPv6 全部 403(403666)，根因是 CDN 按出口 IP 段做访问控制，换协议族无效。
 > 已改为"快速降级 VDN + 启用预热丢片 + TLSv1.2 加固"，并在 MiTV4A 真机验证首片成功、首帧上屏。
@@ -38,20 +47,24 @@
 | 项 | 值 |
 |---|---|
 | 包名 | `com.cctv.live` |
-| 当前版本 | `versionCode 19` / `versionName 10.9` |
+| 当前版本 | `versionCode 35` / `versionName 10.25` |
 | 目标机型 | 小米电视 4A（`MiTV4A`），Android 6.0.1 / API 23 |
-| 架构 | 单 Activity + 5 个自绘 `View` 页面，零 AndroidX、零 NDK、零图片 |
-| 代码量 | 17 个 Java 文件 / 5471 行 |
-| 产物 | `cctv-live.apk`（约 95 KB） |
-| 播放链路 | `BkChannel`(取票) → `LiveProxy`(本地代理拉流) → `VideoView`(播放) |
-| **当前状态** | **播放不通**：家庭宽带 IPv4 出口被 CDN 全量拒绝，需 V10.10 双栈改造 |
+| 架构 | 单 Activity + 5 个自绘 `View` 页面，零 AndroidX；V10.13 起内置 IjkPlayer 软解内核 |
+| 代码量 | 26 个 Java 文件 |
+| 产物 | `cctv-live.apk`（含 armeabi-v7a 软解 so，约 2.6 MB） |
+| 播放链路 | `BkChannel`(取票) → `LiveProxy`(本地代理拉流) → `SoftPlayer`(IjkPlayer)/`VideoView`(播放) |
+| **当前状态** | **已打通**：官方调度池 + HTTPDNS 根治 403，冷启动首帧 ~3.8s，连续换台稳定 |
 | **H5E 解密状态** | **基本跑通（脚本约 97% / APK 约 92%）**：type5(IDR) stride 约 75% 已闭式（`key[0]&3==3 → key[3]或256`，**APK 已落地**）+ 25% 盲试（验证脚本 `tools/verify-h5e.js` 用「方向性 ratio」判据 + ffmpeg 已闭环，20/20 命中，APK 侧仍 BASE 兜底）；type1 恒 224；剩体育台约 2.5% 帧偶发竖条纹；卫视仍无 VDN 源 → [`H5E-STATUS.md`](H5E-STATUS.md) |
 
-**三句话说明现在的困境**：
+**三句话说明走过的弯路（历史）**：
 
-1. 央视频的 CDN 有 A/AAAA 双栈，IPv6 走 `live*.l2naXX` 集群（正常），IPv4 走 `ens-*` 集群（对家庭宽带回源拒绝，返回 `403(403666)`）。
-2. `Http.java` 在 V10.1 时为绕开「IPv6 不可路由」把 AAAA 全部丢弃，导致 App 只能在 IPv4 上打转 → 全灭。
-3. 同一网络的 PC 用 IPv6 出口，`ysp_probe.py --all` 能 40/52 通过 —— 差异就是协议族。
+1. 早期把 `403(403666)` 归咎于协议族：以为 IPv6 走 `live*.l2naXX` 集群正常、IPv4 走 `ens-*` 被拒；
+   又发现 V10.1 为绕开「IPv6 不可路由」丢弃了 AAAA。于是 V10.10 做了双栈改造。
+2. V10.10 双栈实测**证伪**：IPv4/IPv6 都可能被 403，协议族不是根因。
+3. 真正的差异是**节点池来源**：原版查官方调度域名 `s.yangshipin.cn` 拿健康节点，
+   我们只查三家 CDN 域名自身 DNS，被调度到被拒节点。V10.25 接入同一调度池后根治。
+
+详见 [`V10.25-FIX.md`](V10.25-FIX.md)。
 
 ---
 
@@ -193,12 +206,18 @@ adb shell screenrecord --time-limit 20 /sdcard/a.mp4
 
 ## 4. 构建 APK
 
-### 4.1 一条命令
+> **云端构建（推荐）**：推送 `main` 或打 `v*` tag，GitHub Actions 自动用同款流程构建、
+> 签名并上传 APK，无需本机装 SDK。配置见 [`CI-BUILD.md`](CI-BUILD.md)。
+
+### 4.1 一条命令（本机）
 
 ```bash
-cd cctv-live-apk
+cd app-tv
 bash build.sh
 ```
+
+`build.sh` 支持 CI 覆盖环境变量：`ANDROID_SDK_ROOT`（SDK 路径）、`JAVA_HOME`、`BUILD_TOOLS_VERSION`
+（默认 36.0.0）；本机未设置时沿用你机器上的默认路径。签名口令可用 `KS_PASS`/`KEY_PASS` 覆盖。
 
 输出末尾会打印签名校验和产物路径：
 
@@ -208,8 +227,8 @@ Verifies
 Verified using v1 scheme: true
 Verified using v2 scheme: true
 === 产物 ===
--rwxr-xr-x 1 user staff 95K cctv-live.apk
-构建完成: /path/to/cctv-live-apk/cctv-live.apk
+-rwxr-xr-x 1 user staff 2.6M cctv-live.apk
+构建完成: /path/to/app-tv/cctv-live.apk
 ```
 
 ### 4.2 签名信息（**别丢这个文件**）

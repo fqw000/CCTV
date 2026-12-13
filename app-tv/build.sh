@@ -1,24 +1,47 @@
 #!/bin/bash
 # 构建 CCTV 直播 APK（API23 兼容，无 Gradle / 无 AndroidX / 无 NDK）
 # 流程：aapt2 compile -> link -> javac -> d8 -> 合并 dex -> zipalign -> apksigner
+#
+# 本机与 CI 通用。可用环境变量覆盖（CI 无需改动脚本即可构建）：
+#   ANDROID_SDK_ROOT   Android SDK 路径（CI 由 setup-android 注入）
+#   JAVA_HOME          JDK 11 路径（CI 由 setup-java 注入）
+#   BUILD_TOOLS_VERSION build-tools 版本，默认 36.0.0
+#   KS_PASS / KEY_PASS 签名口令，默认 cctv2026
 set -e
 
 PROJ="$(cd "$(dirname "$0")" && pwd)"
-# V10.10：改为本机工具链（原沙箱路径 /root/android-sdk 在本机不存在）
-SDK=/Users/wangqifei/Library/Android/sdk
-BT="$SDK/build-tools/36.0.0"
-# 优先用 API23 的 android.jar；本机只装了高版本时给出警告（编译期可能放过 API23 之上调用）
+
+# ---- SDK / 工具链定位：环境变量优先，回退到本机默认路径 ----
+SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
+BT_VER="${BUILD_TOOLS_VERSION:-36.0.0}"
+BT="$SDK/build-tools/$BT_VER"
+
+# 优先 API23 的 android.jar；没有则挑机器上最新的 platform，并给出警告
 if [ -f "$SDK/platforms/android-23/android.jar" ]; then
     AJAR="$SDK/platforms/android-23/android.jar"
 else
-    AJAR="$SDK/platforms/android-37.0/android.jar"
+    AJAR="$(ls -1 "$SDK"/platforms/android-*/android.jar 2>/dev/null | sort -V | tail -1)"
+    if [ -z "$AJAR" ] || [ ! -f "$AJAR" ]; then
+        echo "缺少 android.jar：请在 $SDK/platforms 安装 android-23" >&2
+        exit 1
+    fi
+    echo "注意：未找到 android-23/android.jar，使用 $AJAR 编译（API 兼容性需真机验证）"
 fi
-JH="$PROJ/.toolchain/jdk-11.0.33.1+1/Contents/Home"
-IJK_JAR="$PROJ/libs/ijkplayer/java/ijkplayer-java.jar"
+
+# JDK：环境变量优先，回退到本机内置 toolchain
+if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ]; then
+    JH="$JAVA_HOME"
+else
+    JH="$PROJ/.toolchain/jdk-11.0.33.1+1/Contents/Home"
+fi
 export JAVA_HOME="$JH"
 export PATH="$JH/bin:$PATH"
 
-for f in "$BT/aapt2" "$BT/d8" "$BT/zipalign" "$BT/apksigner" "$AJAR" "$JH/bin/javac" "$IJK_JAR"; do
+IJK_JAR="$PROJ/libs/ijkplayer/java/ijkplayer-java.jar"
+KS_PASS="${KS_PASS:-cctv2026}"
+KEY_PASS="${KEY_PASS:-$KS_PASS}"
+
+for f in "$BT/aapt2" "$BT/d8" "$BT/zipalign" "$BT/apksigner" "$AJAR" "$JH/bin/javac" "$IJK_JAR" "$PROJ/cctv.jks"; do
     if [ ! -f "$f" ]; then
         echo "缺少构建依赖：$f" >&2
         exit 1
@@ -30,9 +53,6 @@ for so in libijkffmpeg.so libijkplayer.so libijksdl.so; do
         exit 1
     fi
 done
-if [ "$AJAR" != "$SDK/platforms/android-23/android.jar" ]; then
-    echo "注意：未找到 android-23/android.jar，使用 $AJAR 编译（API 兼容性需真机验证）"
-fi
 
 cd "$PROJ"
 rm -rf build
@@ -83,8 +103,8 @@ echo "[6/6] zipalign + apksigner 签名..."
 "$BT/zipalign" -f 4 build/unsigned.apk build/unsigned-aligned.apk
 "$BT/apksigner" sign \
     --ks cctv.jks \
-    --ks-pass pass:cctv2026 \
-    --key-pass pass:cctv2026 \
+    --ks-pass "pass:$KS_PASS" \
+    --key-pass "pass:$KEY_PASS" \
     --v1-signing-enabled true \
     --v2-signing-enabled true \
     --out cctv-live.apk \

@@ -1,26 +1,31 @@
-# CCTV 直播 · TV 版（V10.9 · UHF 风格重构）
+# CCTV 直播 · TV 版（V10.25 · UHF 风格重构）
 
-把 CCTV 直播封装成一个**小而美**的电视端 APK：**93 KB**、零图片、零 AndroidX、零 NDK、单 Activity，
-全部界面用 `Canvas` 手绘。UI 与遥控操作按 [UHF](https://getuhf.com)（tvOS 流媒体客户端）的语言重做，
-运行在 mitv4a / Android 6.0.1（API 23）上。
+把 CCTV 直播封装成一个**小而美**的电视端 APK：单 Activity、纯 `Canvas` 自绘、零 AndroidX，
+UI 与遥控操作按 [UHF](https://getuhf.com)（tvOS 流媒体客户端）的语言重做，
+运行在 mitv4a / Android 6.0.1（API 23）上。V10.13 起内置 IjkPlayer 软解内核兜底。
 
 ```
-minSdkVersion = 23   targetSdkVersion = 23   dex 单文件 126 KB   52 路频道（央视 26 + 卫视 26）   5 个页面
+minSdkVersion = 23   targetSdkVersion = 23   versionCode 35 / V10.25   52 路频道（央视 26 + 卫视 26）   5 个页面
 ```
 
-> ### ⚠ 当前状态：播放链路仍未打通（V10.10 待做）
+> ### ✅ 当前状态：V10.25 播放链路已打通（真机验证）
 >
-> 2026-12-13 真机日志（`MiTV4A / API 23 / 河南联通`）确认：**所有 CDN 的 IPv4 节点全部返回
-> `403(403666)`，一条流都拿不到**。而同一局域网内的 PC（河南郑州联通、**IPv6 出口**）跑
-> `ysp_probe.py --all`，**52 路里 40 路 200 / 1920×1080**。
+> 冷启动首帧约 **3.8s**，连续 7 次换台 **BK 第 1 次取票成功、1920×1080 首帧上屏**，
+> 无一次降级 H5E。关键改动是接入**官方调度池 `s.yangshipin.cn`**：
 >
-> 差异点已锁定在**协议族**：电视日志里系统 DNS 明明解析出了 AAAA
-> （`2408:8726:1001:10d:3::9`），但 `Http.candidates()` 第 156 行 `if (a instanceof Inet4Address)`
-> 把 IPv6 全丢了，于是 App 只在 25 个 IPv4 节点里打转，而这批节点在联通家庭宽带下全被回源拒绝。
+> - 早期把 `403(403666)` 误判为「协议族」问题，实测证伪（IPv4/IPv6 均可能被拒）。
+> - 真正的差异在**节点池来源**：原版用官方调度域名拿健康节点，我们此前只查三家 CDN 域名自身 DNS，
+>   被调度到 `221.204.10.x` 被拒节点。同票同路径对照实验中，调度池节点 5/8 返回 200，CDN DNS 节点全 403。
+> - V10.25 用已移植的原版 HTTPDNS 协议查调度池，把健康节点插到候选最前。
 >
-> **V10.10 的唯一任务：让 `Http.java` 支持双栈**（IPv6 优先 + 1.2 s 快速失败回退 IPv4）。
-> 详见第十七节。此前的 V10.1 曾为绕过「IPv6 不可路由」而**故意**只走 IPv4 —— 现在网络环境变了，
-> 那个决定必须反转，但不能简单反转（老机型碰上不可路由的 IPv6 会吃满超时）。
+> 详见 [`docs/V10.25-FIX.md`](docs/V10.25-FIX.md) 与
+> [`docs/官方取流链路移植可行性评估.md`](docs/官方取流链路移植可行性评估.md)。
+
+> ### 云端自动构建
+>
+> 推送到 `main` 或打 `v*` tag 后，GitHub Actions 自动构建签名 APK：
+> 在 Actions 运行页下载 Artifact，或到 Releases 页取包。配置与排错见
+> [`docs/CI-BUILD.md`](docs/CI-BUILD.md)。
 
 > ### ⚠️ 另一个问题：H5E 解密（2026-12-13 深夜 结论反转）
 >
