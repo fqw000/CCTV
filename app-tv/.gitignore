@@ -2,6 +2,7 @@
 build/
 gen/
 *.apk.idsig
+*.idsig
 
 # 打包产物（在 /workspace 外层生成，此处兜底）
 *.zip

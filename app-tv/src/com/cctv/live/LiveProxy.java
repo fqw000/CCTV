@@ -54,7 +54,8 @@ public final class LiveProxy {
      * 流（约 200ms）比降到 720p 花屏的 VDN 线路划算得多。
      */
     private static final Map<String, Long> BK_COOL = new HashMap<String, Long>();
-    private static final long BK_COOL_MS = 60 * 1000L;
+    /** V10.25：403 是节点级抖动，官方调度池打通后应更快回 BK。冷却 60s→20s。 */
+    private static final long BK_COOL_MS = 20 * 1000L;
 
     private static boolean bkCooling(String channel) {
         synchronized (BK_COOL) {
@@ -71,6 +72,27 @@ public final class LiveProxy {
             BK_COOL.put(channel, System.currentTimeMillis() + BK_COOL_MS);
         }
     }
+
+    /* ===== V10.16：H5E 花屏 → 受控回切 BK（带退出机制，杜绝死循环） =====
+     * H5E 只在 BK 失败后才启用，而 H5E 解密存在已知的 stride 花屏遗留。
+     * 所以「正在播 H5E」本身就是花屏风险信号。这里在推片后台周期性尝试
+     * 重新取 BK 明文票：成功则无缝切回 BK；失败则继续 H5E。
+     *
+     * 死循环防护（三层）：
+     *  1. 每次失败后 bkCool(channel) 冷却 BK_COOL_MS=20s，期间不重试；
+     *  2. 每个频道每次播放周期最多 BK_RECOVER_MAX 次回切尝试，用尽即停；
+     *  3. 用户可显式选择「仅官网 H5E」(lineMode==1) 彻底关闭自动回切。
+     * 换台 / 重连会创建新的 StreamTask，预算随之重置（那是用户主动行为）。
+     * V10.25：配合官方调度池，缩短停留 H5E 花屏的时间 —— 冷却 60→20s，预算 2→4，
+     * 首次回切延迟 6→3s。仍是受控回切，不会死循环。
+     */
+    private static final int BK_RECOVER_MAX = 4;
+    private int bkRecoverTries = 0;         // 本推流任务内已尝试的回切次数
+    private long nextBkRecoverAt = 0L;      // 下次允许回切的时刻（冷却/节流）
+    private static volatile String bkRecoverNote = ""; // 给覆盖层展示的退出提示
+
+    /** 供覆盖层显示：BK 回切用尽时的常驻提示（仅在官网线路时有意义）。 */
+    static String recoverNote() { return bkRecoverNote; }
 
     /** 上一次 fetchSegment 是否因 403 失败（403 只说明这个边缘节点不认，换节点重试）。 */
     private static volatile boolean last403 = false;
@@ -220,11 +242,13 @@ public final class LiveProxy {
         final long tStart = System.currentTimeMillis();
         StreamTask task = new StreamTask();
         activeStream = task;
+        PlayInfo.set("线路获取中…", "", false); // V10.17：换台瞬间即给占位，避免残留上一频道线路
+        bkRecoverNote = ""; // 新频道/重连：清掉上一频道的回切退出提示
 
         String pidHint = null;
         long lastSeq = -1L;    // 已发送的最后一个分片序号，严格递增
         long[] tsBase = new long[]{-1L}; // 时间戳平移基准（本连接内固定，跨分片连续）
-        int warmupLeft = 0; // 预热丢片数：BK 明文首片是完整 IDR，无需丢弃；仅 H5E 线路需要
+        int warmupLeft = 0; // 预热丢片数：BK 明文首片是完整 IDR 无需丢弃；H5E 首片缺参考帧必须丢 1 片
         int failures = 0;
         int bkStrikes = 0;   // BK 累计失败次数（不随换线路重置，用于触发 H5E 兜底）
         int badHits = 0;     // 本连接内 403 命中次数（403 是节点抖动，先重取流换节点）
@@ -241,22 +265,41 @@ public final class LiveProxy {
         Map<String, String> hdr = baseHeaders();
         List<String> cand = null;   // BK 候选线路（每台 CDN 的 https/http 两种写法）
         int bkIdx = 0;
-        try {
-            if (BkChannel.supported(channel) && !bkCooling(channel)) {
-                cand = expand(BkChannel.playurlsRotated(channel));
-                if (!cand.isEmpty()) {
-                    subUrl = cand.get(0);
-                    bkMode = true;
-                    Diag.step("BK 线路 " + BkChannel.hostOf(subUrl) + schemeOf(subUrl));
+        // V10.18：BK 优先模式下，确保 BK 真正被尝试【BK_INIT_TRY 次】后再降级 H5E。
+        // 旧实现只调一次 playurlsRotated：bkliveinfo 偶发 hello/403 时一次失败就直接
+        // 落 H5E，用户看到"换台瞬间就是 H5E、没看到 BK 尝试"。这里显式重试并打点。
+        final int BK_INIT_TRY = 3;
+        boolean bkWanted = (Prefs.lineMode() == 0)
+                && BkChannel.supported(channel) && !bkCooling(channel);
+        if (bkWanted) {
+            for (int t = 1; t <= BK_INIT_TRY && !bkMode; t++) {
+                try {
+                    cand = expand(BkChannel.playurlsRotated(channel));
+                    if (!cand.isEmpty()) {
+                        subUrl = cand.get(0);
+                        bkMode = true;
+                        String host = BkChannel.hostOf(subUrl);
+                        Diag.step("BK 线路 " + host + schemeOf(subUrl) + "（第 " + t + "/" + BK_INIT_TRY + " 次取票）");
+                        PlayInfo.set("BK·" + (host != null && host.indexOf("dtocnc") >= 0 ? "dtocnc" : "ali"),
+                                "1080P", true);
+                    }
+                } catch (Exception e) {
+                    Diag.fail("BK 取票 " + t + "/" + BK_INIT_TRY, e);
+                    BkChannel.invalidate(channel);   // 换票重取，避免命中同一张坏票
+                    if (t < BK_INIT_TRY) {
+                        try { Thread.sleep(200); } catch (Exception ignore) {}
+                    }
                 }
             }
-        } catch (Exception e) {
-            bkMode = false; // 降级到 H5E
-            Diag.fail("BK 取流", e);
+            if (!bkMode) {
+                bkCool(channel); // BK 尝试用尽，本频道冷却，避免在 H5E 里立刻反复回切
+                Diag.step("BK " + BK_INIT_TRY + " 次取票均失败 → 切换 H5E 重新拉流");
+            }
         }
 
         if (!bkMode) {
         // ---- 降级：原 H5E 加密线路（master -> 码率 -> 子列表，只解析一次）----
+        warmupLeft = WARMUP_SEGS; // V10.10：首片缺参考帧会花屏，丢弃第 1 片
         for (int attempt = 0; attempt < 4 && subUrl == null; attempt++) {
             try {
                 // 每次尝试都强制刷新 master（getMasterUrl 有 30s 缓存，首次失败也缓存了坏值）
@@ -267,7 +310,10 @@ public final class LiveProxy {
                 }
                 String masterBody = Cctv.httpGet(masterUrl, hdr, 15000);
                 String variantUrl = selectVariant(masterUrl, masterBody, brPref);
-                if (variantUrl != null) subUrl = Cctv.absolutize(masterUrl, variantUrl);
+                if (variantUrl != null) {
+                    subUrl = Cctv.absolutize(masterUrl, variantUrl);
+                    PlayInfo.set("官网 H5E", PlayInfo.qualityOfVariant(variantUrl), false);
+                }
             } catch (Exception e) {
                 try { Thread.sleep(600); } catch (Exception ignore) {}
             }
@@ -294,6 +340,53 @@ public final class LiveProxy {
                 if (bkMode && nextPull > 0L) {
                     long wait = nextPull - System.currentTimeMillis();
                     if (wait > 0) Thread.sleep(Math.min(wait, BK_PULL_INTERVAL));
+                }
+
+                // ---- V10.16：H5E 花屏风险 → 受控回切 BK（无缝，不重启播放器） ----
+                // 只有「当前在 H5E + 用户没锁仅官网 + 该频道支持 BK」时才尝试；
+                // 每频道本次播放最多 BK_RECOVER_MAX 次，失败先冷却，用尽即停并常驻提示。
+                if (!bkMode && Prefs.lineMode() == 0
+                        && BkChannel.supported(channel) && !bkCooling(channel)) {
+                    long now = System.currentTimeMillis();
+                    if (bkRecoverTries >= BK_RECOVER_MAX) {
+                        bkRecoverNote = "官网线路 · 已停止自动回切 BK（换台可重试）";
+                    } else if (nextBkRecoverAt == 0L) {
+                        nextBkRecoverAt = now + 3000L; // V10.25：进入 H5E 3 秒后就试（原 6s），缩短花屏停留
+                    } else if (now >= nextBkRecoverAt && !bkCooling(channel)) {
+                        bkRecoverTries++;
+                        nextBkRecoverAt = now + BK_COOL_MS; // 无论成败都先冷却，杜绝来回拉锯
+                        Diag.step("H5E 花屏风险 → 第 " + bkRecoverTries + "/" + BK_RECOVER_MAX + " 次回切 BK");
+                        boolean recovered = false;
+                        try {
+                            BkChannel.invalidate(channel);
+                            Http.clearDns();
+                            List<String> fresh = expand(BkChannel.playurlsRotated(channel));
+                            if (!fresh.isEmpty()) {
+                                cand = fresh;
+                                bkIdx = 0;
+                                subUrl = fresh.get(0);
+                                bkMode = true;
+                                lastSeq = -1L;      // 换线路：序号体系与时间戳都重来
+                                tsBase[0] = -1L;
+                                warmupLeft = 0;     // BK 首片完整 IDR，不丢片
+                                failures = 0; badHits = 0; cdnHops = 0; bkStrikes = 0;
+                                nextPull = 0L; loggedPlaylist = false; loggedSeg = false;
+                                segPrefix = null; pidHint = null;
+                                String bh = BkChannel.hostOf(subUrl);
+                                PlayInfo.set("BK·" + (bh != null && bh.indexOf("dtocnc") >= 0 ? "dtocnc" : "ali"),
+                                        "1080P", true);
+                                Diag.step("已回切 BK 明文 " + bh + schemeOf(subUrl));
+                                bkRecoverNote = "";
+                                recovered = true;
+                            }
+                        } catch (Exception e) {
+                            Diag.fail("回切 BK", e);
+                        }
+                        if (!recovered) {
+                            bkCool(channel); // 失败也冷却，避免下一轮立刻再撞同一批坏节点
+                            Diag.step("回切 BK 失败 → 继续官网线路，已用 " + bkRecoverTries + "/" + BK_RECOVER_MAX + " 次");
+                        }
+                    }
                 }
                 Map<String, String> reqHdr = bkMode ? bkHeaders() : hdr;
                 String subBody = Cctv.httpGet(subUrl, reqHdr, 15000);
@@ -329,7 +422,6 @@ public final class LiveProxy {
                 boolean sentAny = false;
                 boolean switchNow = false;   // BK 402/403 → 立刻切备用线路
                 for (int i = 0; i < segs.size() && !task.isCancelled(); i++) {
-                    boolean segRetried = false;
                     String segUrl = segs.get(i);
                     long seq = segSequence(segUrl);
                     if (seq < 0) continue; // 无法解析序号则跳过（不猜，避免重复）
@@ -348,16 +440,10 @@ public final class LiveProxy {
                         loggedSeg = true;
                         Diag.log("首片 " + briefUrl(segUrl));
                     }
+                    // V10.21：删掉 400ms 原地重试。真机证据：默认取法 6 个 IP 全部
+                    // 403（via=ens-cache*, 403666）时，400ms 后同一批节点仍全 403，
+                    // 只是白等 1 秒才走到换 CDN。节点级 403 必须立刻换 CDN。
                     byte[] enc = fetchSegment(segUrl, reqHdr, subUrl);
-                    if ((enc == null || enc.length < 188) && bkMode && last403 && !segRetried) {
-                        // V10.8：同一张票隔 400ms 再试一次。官方边缘节点的鉴权有
-                        // not-before 窗口，设备与节点时钟差几秒就会「票还没生效」→ 403，
-                        // 这种 403 会随分片滚动自愈，不必当场降级到 H5E 花屏。
-                        segRetried = true;
-                        try { Thread.sleep(400); } catch (InterruptedException ignore) { }
-                        enc = fetchSegment(segUrl, reqHdr, subUrl);
-                        if (enc != null && enc.length >= 188) Diag.log("分片 403 → 400ms 后重试成功");
-                    }
                     if (enc == null || enc.length < 188) {
                         failures++;
                         // 403 是频道级拒绝：再换取法、再换边缘都是白等，
@@ -460,13 +546,13 @@ public final class LiveProxy {
                             Diag.fail("403 后重取流", e3);
                         }
                     }
-                    // 连着 3 次都被拒：本频道暂时冷却 60 秒并降到 VDN。
+                    // 连着 3 次都被拒：本频道暂时冷却 BK_COOL_MS（V10.25：20 秒）。
                     bkCool(channel);
-                    Diag.step("403 连续 " + badHits + " 次 → 冷却 60s，切官网线路");
+                    Diag.step("403 连续 " + badHits + " 次 → 冷却 " + (BK_COOL_MS / 1000) + "s，切官网线路");
                     try {
                         String mu = Cctv.getMasterM3u8(channel);
                         String mb = Cctv.httpGet(mu, hdr, 15000);
-                        String vu = selectVariant(mu, mb, "td");
+                        String vu = selectVariant(mu, mb, brPref);
                         if (vu != null) {
                             subUrl = Cctv.absolutize(mu, vu);
                             bkMode = false;
@@ -475,10 +561,12 @@ public final class LiveProxy {
                             pidHint = null;
                             lastSeq = -1L;      // 换线路后分片序号体系不同，重来
                             tsBase[0] = -1L;    // 时间戳基准也重算，避免跨线路 PTS 跳变
+                            warmupLeft = WARMUP_SEGS; // V10.10：H5E 首片缺参考帧，丢 1 片
                             loggedPlaylist = false;
                             loggedSeg = false;
                             failures = 0;
                             bkStrikes = 0;
+                            PlayInfo.set("官网 H5E", PlayInfo.qualityOfVariant(vu), false);
                             Diag.step("备用线路 " + BkChannel.hostOf(subUrl));
                         } else {
                             Diag.fail("备用线路无可用码率", null);
@@ -554,20 +642,20 @@ public final class LiveProxy {
                         }
                         if (bkStrikes >= 2) {
                             // 保险绳：BK 反复被 CDN 拒（403/限流）时，退回老的 H5E 加密线路。
-                            // 这条线路 V9 之前一直在用，慢一点但能出画面。
                             try {
                                 synchronized (masterCache) { masterCache.remove(channel); }
                                 String mu = Cctv.getMasterM3u8(channel);
                                 String mb = Cctv.httpGet(mu, hdr, 15000);
-                                // 备用线路走 720P（BR=td）：老电视 CPU 解 1080P 吃紧，且这条线路本来就只有 720P
-                                String vu = selectVariant(mu, mb, "td");
+                                // 降级线路按用户选择的清晰度取档（默认 fhd -> 该线路无 1080P，回退最高档 td=720P）
+                                String vu = selectVariant(mu, mb, brPref);
                                 if (vu != null) {
                                     subUrl = Cctv.absolutize(mu, vu);
                                     bkMode = false;
                                     segPrefix = null;
-                                    warmupLeft = 0;   // HLS 分片自带 IDR，丢片只会白白推迟首屏
+                                    warmupLeft = WARMUP_SEGS; // V10.10：首片缺参考帧会花屏，丢 1 片
                                     failures = 0;
                                     bkStrikes = 0;
+                                    PlayInfo.set("官网 H5E", PlayInfo.qualityOfVariant(vu), false);
                                     Diag.step("BK 线路不可用 → 降级 H5E");
                                 }
                             } catch (Exception e2) {
@@ -631,6 +719,8 @@ public final class LiveProxy {
     private static byte[] fetchSegment(String segUrl, Map<String, String> baseHdr, String playlistUrl) {
         last403 = false;
         StringBuilder trace = new StringBuilder();
+        boolean saw403 = false;      // V10.19：403 是节点级拒绝，不是请求头问题
+        boolean allFail403 = true;
         for (int k = 0; k < POLICIES.length; k++) {
             int pol = (segPolicy + k) % POLICIES.length;
             String name = POLICIES[pol][0];
@@ -661,15 +751,23 @@ public final class LiveProxy {
             } catch (Exception e) {
                 // 只报第一次，避免每片刷屏；后续几种取法静默试
                 if (k == 0) Diag.fail("分片(" + name + ")", e);
-                if (e instanceof Http.HttpError && ((Http.HttpError) e).code == 403) last403 = true;
+                boolean is403 = e instanceof Http.HttpError && ((Http.HttpError) e).code == 403;
+                if (is403) { last403 = true; saw403 = true; } else allFail403 = false;
                 if (trace.length() > 0) trace.append(' ');
                 trace.append(name).append(':')
                      .append(e instanceof Http.HttpError ? String.valueOf(((Http.HttpError) e).code)
                                                          : e.getClass().getSimpleName());
             }
+            // V10.19：真机证据是默认取法 6 个 IP 全 403 时，剩下 10 种取法也全 403，
+            // 白等 ~12 秒才换 CDN。403 既然是节点/回源级拒绝，就别再换 UA/Referer，
+            // 立即退出让上层换 CDN，换台首屏能省十几秒。
+            if (saw403 && allFail403) {
+                Diag.log("分片 403 节点级拒绝，跳过剩余取法 → 换 CDN：" + trace);
+                break;
+            }
         }
-        // 8 种取法全败：把逐项结果打出来，才能区分「票不对」「路径不对」「节点不对」。
-        Diag.log("分片全败(" + POLICIES.length + " 法) → " + trace);
+        // 所有取法全败：把逐项结果打出来，才能区分「票不对」「路径不对」「节点不对」。
+        Diag.log("分片全败(" + (saw403 && allFail403 ? "403 提前退出" : POLICIES.length + " 法") + ") → " + trace);
         return null;
     }
 
@@ -870,9 +968,15 @@ public final class LiveProxy {
                 }
                 if (url == null) continue;
                 if (first == null) first = url;
-                if (url.indexOf("BR=" + pref) >= 0) { best = url; break; }
+                // VDN 真实 master 的分档写在 URL 后缀（..._td.m3u8 / _ud / _hd / _md），
+                // 不是 BR= 参数。两种写法都认，否则选档永远匹配不到、退化成取 first。
+                boolean hit = url.indexOf("BR=" + pref) >= 0
+                        || url.indexOf("_" + pref + ".m3u8") >= 0
+                        || url.indexOf("_" + pref + "_") >= 0;
+                if (hit) { best = url; break; }
             }
         }
+        // pref=fhd 时该线路没有 1080P 档，回退到 first（实测即 td=720P，该线路最高档）。
         return best != null ? best : first;
     }
 

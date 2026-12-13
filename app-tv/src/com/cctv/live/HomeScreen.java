@@ -1,42 +1,55 @@
 package com.cctv.live;
 
-import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Shader;
 import android.view.KeyEvent;
 
-/** 首页：全屏直播画面作背景 + UHF 式大标题与操作按钮。 */
+/**
+ * 首页（UHF 式枢纽）：全屏直播画面作背景 + 大标题 + 4 个图标按钮。
+ *
+ * 4 按钮：进入直播 / 直播频道 / 电视指南 / 设置。
+ * 默认只显示图标；焦点落到某个图标时才显示对应文字（居中），其余不显示文字——
+ * 与 UHF 主界面的图标聚焦行为一致。首页是所有返回的兜底页，再按返回二次确认退出。
+ */
 final class HomeScreen extends Screen {
 
-    private int focus = 0;                 // 0=进入直播 1=电视指南
+    private static final int N = 4;
+    // 图标与文案：与 UHF 设计语言一致
+    private static final int[] ICONS = {Icons.PLAY, Icons.LIVE, Icons.GUIDE, Icons.SLIDERS};
+    private static final String[] LABELS = {"进入直播", "直播频道", "电视指南", "设置"};
+    // 目标页：0=播放器 1=频道 2=指南 3=设置
+    private static final int[] TARGET = {0, MainActivity.S_CH, MainActivity.S_GUIDE, MainActivity.S_SET};
+
+    private int focus = 0;
     private Shader leftScrim, bottomScrim;
 
     private final Paint pLeft = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pBottom = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-    private final Paint tTitle = Ui.text(50f, Ui.TEXT, true);
+    private final Paint tTitle = Ui.text(46f, Ui.TEXT, true);
     private final Paint tMeta = Ui.text(14f, 0xFFD6D6DA, false);
     private final Paint tMeta2 = Ui.text(14f, Ui.TEXT3, false);
     private final Paint tDesc = Ui.text(12.5f, 0xFF9E9EA3, false);
-    private final Paint tBtn = Ui.text(13f, 0xFF0A0A0B, true);
-    private final Paint tBtn2 = Ui.text(13f, Ui.TEXT, true);
+    private final Paint tLabel = Ui.text(12f, Ui.TEXT, true);
     private final Paint tPill = Ui.text(10.5f, Ui.TEXT, true);
-    private final Paint tHint = Ui.text(10.5f, Ui.TEXT3, false);
+    private final Paint tHint = Ui.text(10f, Ui.TEXT3, false);
     private final Paint tErr = Ui.text(10.5f, 0xFFFF8A70, false);
 
     private final Paint pPill = Ui.fill(Ui.ACCENT);
     private final Paint pWhite = Ui.fill(0xFFFFFFFF);
-    private final Paint pGlass = Ui.fill(0x24FFFFFF);
-    private final Paint pGlassStroke = Ui.stroke(0x33FFFFFF, Ui.dpf(0.8f));
+    private final Paint pCircleOff = Ui.fill(0x2AFFFFFF);
+    private final Paint pCircleStroke = Ui.stroke(0x38FFFFFF, Ui.dpf(1f));
     private final Paint pRing = Ui.stroke(0xFFFFFFFF, Ui.dpf(2f));
+    private final Paint pAccent = Ui.fill(Ui.ACCENT);
 
-    HomeScreen(MainActivity a) {
-        super(a);
-    }
+    HomeScreen(MainActivity a) { super(a); }
 
     void resetFocus() { focus = 0; invalidate(); }
+
+    /** 从其它页返回首页时，默认聚焦「直播频道」，方便继续浏览。 */
+    void focusChannels() { focus = 1; invalidate(); }
 
     @Override
     protected void onSizeChanged(int w, int h, int ow, int oh) {
@@ -52,7 +65,7 @@ final class HomeScreen extends Screen {
     @Override
     protected void onDraw(Canvas c) {
         float W = getWidth(), H = getHeight();
-        float x0 = Ui.dpf(170);
+        float x0 = Ui.contentX();
 
         pLeft.setShader(leftScrim);
         c.drawRect(0, 0, W, H, pLeft);
@@ -63,21 +76,45 @@ final class HomeScreen extends Screen {
         String nowTitle = act.nowTitle(ch.key);
         String timeRange = act.nowRange(ch.key);
 
-        float yBtnTop = H - Ui.dpf(70);
-        float btnH = Ui.dpf(32);
+        // ---------- 4 图标按钮（底部居中偏左，横向排布） ----------
+        float r = Ui.dpf(30);                 // 圆半径
+        float gap = Ui.dpf(30);               // 圆心间距
+        float cy = H - Ui.dpf(96);            // 圆心 Y
+        float totalW = (N - 1) * (r * 2 + gap);
+        float cx0 = x0;                       // 第一个圆心 X
+        boolean hasFocus = hasFocus();
+        for (int i = 0; i < N; i++) {
+            float cx = cx0 + i * (r * 2 + gap) + r;
+            boolean on = hasFocus && focus == i;
+            if (on) {
+                c.drawCircle(cx, cy, r + Ui.dpf(4), pRing);
+                c.drawCircle(cx, cy, r, pWhite);
+            } else {
+                c.drawCircle(cx, cy, r, pCircleOff);
+                c.drawCircle(cx, cy, r, pCircleStroke);
+            }
+            int iconColor = on ? 0xFF0A0A0B : Ui.TEXT;
+            Icons.draw(c, ICONS[i], cx, cy, Ui.dpf(26), iconColor, 1.9f);
+            // 仅聚焦项显示文字，居中对齐
+            if (on) {
+                Ui.textCenter(c, LABELS[i], cx, cy + r + Ui.dpf(18), tLabel);
+            }
+        }
+        // 聚焦按钮下方橙色指示点
+        if (hasFocus) {
+            float fx = cx0 + focus * (r * 2 + gap) + r;
+            c.drawCircle(fx, cy + r + Ui.dpf(31), Ui.dpf(2.2f), pAccent);
+        }
 
-        // 描述（接下来播什么）
+        // ---------- 节目信息（按钮上方） ----------
+        float yInfoBottom = cy - r - Ui.dpf(26);
         String nxt = act.nextLine(ch.key);
-        float descBottom = yBtnTop - Ui.dpf(20);
-        Paint.FontMetrics dfm = tDesc.getFontMetrics();
-        float lineH = dfm.descent - dfm.ascent;
-        Ui.drawTextBottom(c, Ui.cut(nxt, tDesc, Ui.dpf(360)), x0, descBottom, tDesc);
-        float descTop = descBottom - lineH;
+        float descBottom = yInfoBottom;
+        Ui.drawTextBottom(c, Ui.cut(nxt, tDesc, Ui.dpf(420)), x0, descBottom, tDesc);
+        float lineH = Ui.lineHeight(tDesc);
 
-        // 元信息：现在播出 · 节目  |  19:00-19:30
-        float metaBottom = descTop - Ui.dpf(8);
+        float metaBottom = descBottom - lineH - Ui.dpf(8);
         Paint.FontMetrics mfm = tMeta.getFontMetrics();
-        float metaTop = metaBottom - (mfm.descent - mfm.ascent);
         float mx = x0;
         String s1 = "现在播出 · ";
         c.drawText(s1, mx, metaBottom - mfm.descent, tMeta2);
@@ -87,86 +124,49 @@ final class HomeScreen extends Screen {
         c.drawText(s2, mx, metaBottom - mfm.descent, tMeta);
         mx += tMeta.measureText(s2);
         if (timeRange != null) {
-            String s3 = "   " + timeRange;
-            c.drawText(s3, mx, metaBottom - mfm.descent, tMeta2);
+            c.drawText("   " + timeRange, mx, metaBottom - mfm.descent, tMeta2);
         }
 
-        // 大标题
         Paint.FontMetrics tfm = tTitle.getFontMetrics();
-        float titleBottom = metaTop - Ui.dpf(18);
-        float titleTop = titleBottom - (tfm.descent - tfm.ascent);
+        float titleBottom = metaBottom - lineH - Ui.dpf(10) - (mfm.descent - mfm.ascent) - Ui.dpf(16);
         c.drawText(ch.name, x0, titleBottom - tfm.descent, tTitle);
 
         // LIVE 胶囊
-        float pillH = Ui.dpf(17), pillY = titleTop - Ui.dpf(16) - pillH;
+        float pillH = Ui.dpf(17);
         String pillText = "直播中";
         float pillW = Ui.dpf(12) + Ui.dpf(6) + tPill.measureText(pillText) + Ui.dpf(11);
+        float pillY = titleBottom - (tfm.descent - tfm.ascent) - Ui.dpf(14) - pillH;
         Ui.rr(c, x0, pillY, x0 + pillW, pillY + pillH, pillH / 2f, pPill);
         c.drawCircle(x0 + Ui.dpf(11), pillY + pillH / 2f, Ui.dpf(2.6f), pWhite);
         Ui.textLeft(c, pillText, x0 + Ui.dpf(18), pillY + pillH / 2f, tPill);
 
-        // 按钮
-        drawButton(c, 0, x0, yBtnTop, btnH, "进入直播", true);
-        float w1 = btnWidth(tBtn, "进入直播");
-        drawButton(c, 1, x0 + w1 + Ui.dpf(9), yBtnTop, btnH, "电视指南", false);
-
-        // 左下：播放链路出错时把原因留在首页上（黑屏时用户按返回就能看到）
+        // 左下：播放诊断（黑屏时告知原因）
         String dl = Diag.line();
         if (dl != null && dl.length() > 0) {
             boolean bad = Diag.err != null && Diag.err.length() > 0;
-            c.drawText(Ui.cut(dl, tErr, W - Ui.dpf(400)), Ui.dpf(170), H - Ui.dpf(12),
-                    bad ? tErr : tHint);
+            c.drawText(Ui.cut(dl, tErr, W - x0 - Ui.dpf(20)), x0, H - Ui.dpf(12), bad ? tErr : tHint);
         }
 
-        // 右下提示
-        String hint = "上下键 选择 · 确定 播放 · 返回 退出";
-        float hw = tHint.measureText(hint);
-        c.drawText(hint, W - Ui.dpf(26) - hw, H - Ui.dpf(26), tHint);
-    }
-
-    private float btnWidth(Paint p, String label) {
-        return Ui.dpf(18) + Ui.dpf(13) + Ui.dpf(7) + p.measureText(label) + Ui.dpf(18);
-    }
-
-    private void drawButton(Canvas c, int idx, float x, float y, float h, String label, boolean primary) {
-        Paint tp = primary ? tBtn : tBtn2;
-        float w = btnWidth(tp, label);
-        if (primary) Ui.rr(c, x, y, x + w, y + h, h / 2f, pWhite);
-        else {
-            Ui.rr(c, x, y, x + w, y + h, h / 2f, pGlass);
-            Ui.rr(c, x, y, x + w, y + h, h / 2f, pGlassStroke);
-        }
-        int col = primary ? 0xFF0A0A0B : Ui.TEXT;
-        if (primary) {
-            Icons.draw(c, Icons.PLAY, x + Ui.dpf(18) + Ui.dpf(6), y + h / 2f, Ui.dpf(12), col, 1.8f);
-        }
-        Ui.textLeft(c, label, x + Ui.dpf(18) + (primary ? Ui.dpf(13) + Ui.dpf(7) : 0),
-                y + h / 2f, tp);
-
-        if (hasFocus() && focus == idx) {
-            float o = Ui.dpf(3.5f);
-            Ui.rr(c, x - o, y - o, x + w + o, y + h + o, h / 2f + o, pRing);
-        }
+        String hint = "左右 选择 · 确定 进入 · 返回 退出";
+        c.drawText(hint, W - Ui.dpf(26) - tHint.measureText(hint), H - Ui.dpf(26), tHint);
     }
 
     @Override
     public boolean handleKey(int keyCode, KeyEvent e) {
         switch (keyCode) {
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                if (focus > 0) { focus--; invalidate(); return true; }
-                act.focusNav();
-                return true;
+                focus = (focus - 1 + N) % N; invalidate(); return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                if (focus < 1) { focus++; invalidate(); return true; }
-                return true;
+                focus = (focus + 1) % N; invalidate(); return true;
             case KeyEvent.KEYCODE_DPAD_UP:
-                act.focusNav();
-                return true;
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                invalidate(); return true;   // 首页无上下导航，吞掉避免丢焦
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                if (focus == 0) act.enterPlayer();
-                else act.showScreen(MainActivity.S_GUIDE);
+                int t = TARGET[focus];
+                if (t == 0) act.enterPlayer();
+                else act.showScreen(t);
                 return true;
             default:
                 return false;

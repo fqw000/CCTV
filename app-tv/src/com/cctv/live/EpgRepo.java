@@ -148,7 +148,7 @@ final class EpgRepo {
         try {
             String url = API + "?c=" + ch + "&serviceId=tvcctv&d=" + d + "&t=json";
             Map<String, String> h = new HashMap<String, String>();
-            h.put("User-Agent", Cctv.UA);
+            h.put("User-Agent", Sources.globalUa());
             h.put("Referer", "https://tv.cctv.com/");
             String body = Cctv.httpGet(url, h, 15000);
             if (body == null || body.length() == 0) return null;

@@ -17,10 +17,19 @@ final class Ui {
 
     static float density = 2f;
     static float scaled = 2f;
+    static float screenW = 1920, screenH = 1080;   // px
+    /** V10.14：内容区左边界。宽屏(电视横屏)留侧边栏空间，窄屏(手机竖屏)贴边。 */
+    static float contentX() {
+        if (screenW < screenH) return dpf(20);            // 竖屏手机
+        if (screenW / density < 900) return dpf(24);       // 窄横屏手机
+        return dpf(56);
+    }
 
     static void init(DisplayMetrics m) {
         density = m.density;
         scaled = m.scaledDensity;
+        screenW = m.widthPixels;
+        screenH = m.heightPixels;
     }
 
     static int dp(float v) { return Math.round(v * density); }

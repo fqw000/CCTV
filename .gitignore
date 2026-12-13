@@ -26,6 +26,15 @@ package-lock.json
 .DS_Store
 Thumbs.db
 
+# IjkPlayer 软解内核（CI 构建必需，这三个 so 必须入库）
+!app-tv/libs/ijkplayer/lib/armeabi-v7a/*.so
+
+# 本机大文件 / 私有产物（不入库，CI 从源码重新构建）
+/cctv.apk
+app-tv/UHF.ipa
+app-tv/.toolchain/
+*.idsig
+
 # 临时文件
 *.tmp
 *.log

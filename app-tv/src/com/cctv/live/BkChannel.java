@@ -205,7 +205,9 @@ public final class BkChannel {
         Map<String,String> h = new LinkedHashMap<String,String>();
         h.put("User-Agent","qqlive");
         h.put("Accept","application/json");
-        String body = Cctv.httpGet(url, h, 8000);
+        // V10.19：取票必须在 4s 内有结论。正确节点实测 170~280ms；
+        // 错节点要么秒回 hello/400，要么根本不该等满 8s。换台延迟主要来自这里。
+        String body = Cctv.httpGet(url, h, 4000);
         org.json.JSONObject p = new org.json.JSONObject(body);
         int iret = p.optInt("iretcode", -1);
         if (iret != 0) {

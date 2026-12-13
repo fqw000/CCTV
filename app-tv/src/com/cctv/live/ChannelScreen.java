@@ -46,7 +46,8 @@ final class ChannelScreen extends Screen {
     void onEnterScreen() {
         favs = Prefs.favs();
         rebuild(false);
-        chipsFocus = false;
+        // V10.14：进入频道页焦点在「分组」上，向下键才进入频道区域（与遥控器一致）
+        chipsFocus = true;
         int idx = listIndexOf(act.playingChannel().key);
         if (idx >= 0) { focusRow = idx / COLS; focusCol = idx % COLS; }
         offsetRow = Math.max(0, focusRow - visibleRows() + 1);
@@ -107,14 +108,14 @@ final class ChannelScreen extends Screen {
     @Override
     protected void onDraw(Canvas c) {
         float W = getWidth(), H = getHeight();
-        float x0 = Ui.dpf(170);
+        float x0 = Ui.contentX();
 
         // 页面标题
         Ui.drawTextTop(c, "直播频道", x0, Ui.dpf(46), tTitle);
         Ui.drawTextTop(c, list.size() + " 路 · 焦点即预览 · 确定键全屏", x0, Ui.dpf(84), tSub);
 
         // 底部浮层
-        float sheetX = Ui.dpf(164), sheetW = W - sheetX - Ui.dpf(20);
+        float sheetX = Ui.contentX() - Ui.dpf(6), sheetW = W - sheetX - Ui.dpf(20);
         float sh = sheetH(), sheetY = H - sh - Ui.dpf(16);
         Ui.rr(c, sheetX, sheetY, sheetX + sheetW, sheetY + sh, Ui.dpf(15), pSheet);
         Ui.rr(c, sheetX, sheetY, sheetX + sheetW, sheetY + sh, Ui.dpf(15), pSheetStroke);
@@ -211,17 +212,21 @@ final class ChannelScreen extends Screen {
                     if (catIndex < Channels.CATS.length - 1) { catIndex++; rebuild(true); invalidate(); }
                     return true;
                 case KeyEvent.KEYCODE_DPAD_DOWN:
-                    if (n > 0) { chipsFocus = false; invalidate(); }
+                    if (n > 0) { chipsFocus = false; afterMoveSilent(); }
                     return true;
                 case KeyEvent.KEYCODE_DPAD_UP:
                 case KeyEvent.KEYCODE_BACK:
-                    act.focusNav();
+                    act.goHome();
                     return true;
                 case KeyEvent.KEYCODE_DPAD_CENTER:
                 case KeyEvent.KEYCODE_ENTER:
                 case KeyEvent.KEYCODE_NUMPAD_ENTER:
                     chipsFocus = false;
-                    invalidate();
+                    afterMoveSilent();
+                    return true;
+                case KeyEvent.KEYCODE_MENU:
+                    // 分组上按菜单：收藏/取消当前正在播放的频道（与频道区一致）
+                    toggleFavPlaying();
                     return true;
                 default:
                     return false;
@@ -230,7 +235,7 @@ final class ChannelScreen extends Screen {
 
         if (n == 0) {
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP) { chipsFocus = true; invalidate(); return true; }
-            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { act.focusNav(); return true; }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_BACK) { act.goHome(); return true; }
             return false;
         }
 
@@ -238,7 +243,7 @@ final class ChannelScreen extends Screen {
             case KeyEvent.KEYCODE_DPAD_LEFT:
                 if (focusCol > 0) { focusCol--; }
                 else if (focusRow > 0) { focusRow--; focusCol = COLS - 1; clampPos(); }
-                else { act.focusNav(); return true; }
+                else { chipsFocus = true; invalidate(); return true; }
                 afterMove();
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
@@ -254,10 +259,23 @@ final class ChannelScreen extends Screen {
                 return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
                 if ((focusRow + 1) * COLS + focusCol < n) { focusRow++; clampPos(); afterMove(); }
+                else {
+                    // 最后一行向下：回卷到第一行（同一列）
+                    focusRow = 0; clampPos();
+                    offsetRow = 0;
+                    afterMove();
+                }
+                return true;
+            case KeyEvent.KEYCODE_BACK:
+                // 频道区返回：先回到分组
+                chipsFocus = true; invalidate();
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                // 换到焦点所在频道再进入全屏（焦点逗留预览可能还没触发）
+                int ci = focusRow * COLS + focusCol;
+                if (ci >= 0 && ci < list.size()) act.commitChannel(list.get(ci));
                 act.enterPlayer();
                 return true;
             case KeyEvent.KEYCODE_MENU:
@@ -271,6 +289,16 @@ final class ChannelScreen extends Screen {
     private void clampPos() {
         int n = list.size();
         if (focusRow * COLS + focusCol >= n) focusCol = (n - 1) % COLS;
+    }
+
+    private void afterMoveSilent() {
+        // 从分组进入频道区：不触发预览换台，只定位到当前播放频道所在位置
+        int idx = listIndexOf(act.playingChannel().key);
+        if (idx >= 0) { focusRow = idx / COLS; focusCol = idx % COLS; }
+        int vis = visibleRows();
+        if (focusRow < offsetRow) offsetRow = focusRow;
+        if (focusRow >= offsetRow + vis) offsetRow = focusRow - vis + 1;
+        invalidate();
     }
 
     private void afterMove() {
@@ -289,10 +317,22 @@ final class ChannelScreen extends Screen {
         int idx = focusRow * COLS + focusCol;
         if (idx >= list.size()) return;
         Channels.Ch ch = list.get(idx);
+        toggleFavOf(ch);
+        rebuild(true);
+        invalidate();
+    }
+
+    /** 分组上按菜单：收藏/取消当前正在播放的频道。 */
+    private void toggleFavPlaying() {
+        toggleFavOf(act.playingChannel());
+        rebuild(true);
+        invalidate();
+    }
+
+    private void toggleFavOf(Channels.Ch ch) {
+        if (ch == null) return;
         int global = Channels.indexOf(ch.key);
         favs = Prefs.toggleFav(favs, global);
         act.toast(favs[global] ? "已收藏 " + ch.name : "已取消收藏 " + ch.name);
-        rebuild(true);
-        invalidate();
     }
 }

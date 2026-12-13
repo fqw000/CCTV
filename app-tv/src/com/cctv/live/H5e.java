@@ -11,7 +11,8 @@ import java.util.Arrays;
  *  - TEA-16 (type5, 8 字节 cell, key@RBSP[5:21])
  *  - type1 G 变换 + header flip mask (4 字节 cell)
  *  - 起点 RBSP[32]，EPB(00 00 03) 网格对齐 + 去 03
- *  - stride 由 wasm oracle 拟合的决策树给出（直播无 type25 门控）
+ *  - type5(IDR) stride：key[0]&3==3 → key[3]（≥128）否则 256；其余按 BASE {160,192,224} 兜底
+ *  - type1(P) stride：恒 224（稀疏加密，stride 误差只伤局部残差）
  *  - MPEG-TS：按 video PID 收集 PES，逐 NAL 解密，AF stuffing 吸收长度收缩
  *
  * 研究/逆向产物，仅供学习与本地播放研究使用。
@@ -19,91 +20,43 @@ import java.util.Arrays;
 public final class H5e {
     private H5e() {}
 
-    /* ==================== stride 决策树（wasm oracle 拟合） ==================== */
+    /* ==================== stride 推导（研究结论 round4/round5） ==================== */
 
+    /**
+     * type1(P 帧) stride 恒 224。
+     *
+     * type1 是稀疏加密（stride=224、cell=4 字节，只加密约 1.8% 数据），
+     * stride 逐帧在 136~224 浮动，但误差只损坏局部预测残差、下个 IDR 立即刷新。
+     * round4 全量交叉验证（errorMB 判据）中恒 224 全面优于旧的拟合决策树。
+     */
     static int liveType1Stride(byte[] nal) {
-        int b0 = nal[0] & 0xFF, b1 = nal[1] & 0xFF, b2 = nal[2] & 0xFF, b3 = nal[3] & 0xFF;
-        int b4 = nal[4] & 0xFF, b5 = nal[5] & 0xFF, b6 = nal[6] & 0xFF, b7 = nal[7] & 0xFF;
-        if (b3 <= 8) {
-            return 198;
-        } else {
-            if (b2 <= 94) {
-                if (b5 <= 247) {
-                    if (b2 <= 36) {
-                        if (b6 <= 246) {
-                            if (b7 <= 18) {
-                                if (b4 <= 75) return 207;
-                                else {
-                                    if (b5 <= 111) return 142;
-                                    else return 224;
-                                }
-                            } else return 224;
-                        } else {
-                            if (b2 <= 20) return 141;
-                            else {
-                                if (b5 <= 63) return 205;
-                                else return 206;
-                            }
-                        }
-                    } else {
-                        if (b4 <= 134) {
-                            if (b3 <= 217) return 224;
-                            else return 168;
-                        } else return 224;
-                    }
-                } else return 136;
-            } else {
-                if (b3 <= 187) {
-                    if (b0 <= 33) {
-                        if (b3 <= 140) {
-                            if (b3 <= 76) return 140;
-                            else return 224;
-                        } else return 140;
-                    } else {
-                        if (b3 <= 106) return 224;
-                        else {
-                            if (b7 <= 109) return 224;
-                            else return 168;
-                        }
-                    }
-                } else {
-                    if (b0 <= 33) {
-                        if (b6 <= 15) return 200;
-                        else return 168;
-                    } else return 171;
-                }
-            }
-        }
+        return 224;
     }
 
+    /**
+     * type5(IDR) stride 推导 —— 研究结论（NOTES-2026-12-13-stride-round5.md）。
+     *
+     * stride 是 RBSP[5:21]（TEA key，此处即 nal[5..20]，IDR slice header 前段无 EPB）
+     * 的确定性函数，key[0]&3 是模式选择器：
+     *
+     *  - key[0]&3 == 3（约 75% 的 IDR，65+ 样本 0 误判）：
+     *        stride = key[3]（key[3]>=128 时），否则 256
+     *  - key[0]&3 != 3（约 25%）：落 BASE {160,192,224} 附近，无稳定闭式，
+     *        用 m 对应 BASE 作默认；个别反例靠下个 IDR（每 2~4 秒）刷新。
+     *        真正的逐片盲试需解码器反馈（edge_entropy 判峰），纯代理层无解码器，
+     *        留待解码层接入（见 docs/H5E-STATUS.md）。
+     */
     static int liveType5Stride(byte[] nal) {
-        int k0 = nal[5] & 0xFF, k1 = nal[6] & 0xFF, k2 = nal[7] & 0xFF, k3 = nal[8] & 0xFF;
-        int k4 = nal[9] & 0xFF, k5 = nal[10] & 0xFF, k6 = nal[11] & 0xFF, k7 = nal[12] & 0xFF;
-        int k8 = nal[13] & 0xFF, k9 = nal[14] & 0xFF, k10 = nal[15] & 0xFF, k11 = nal[16] & 0xFF;
-        int k12 = nal[17] & 0xFF, k13 = nal[18] & 0xFF, k14 = nal[19] & 0xFF, k15 = nal[20] & 0xFF;
-        if (k3 <= 138) {
-            if (k0 <= 254) {
-                if (k6 <= 74) return 224;
-                else {
-                    if (k14 <= 133) return 116;
-                    else return 170;
-                }
-            } else return 256;
-        } else {
-            if (k10 <= 24) return 219;
-            else {
-                if (k8 <= 7) return 242;
-                else {
-                    if (k11 <= 21) return 224;
-                    else {
-                        if (k5 <= 27) return 165;
-                        else {
-                            if (k8 <= 24) return 159;
-                            else return 160;
-                        }
-                    }
-                }
-            }
+        int k0 = nal[5] & 0xFF;
+        int k3 = nal[8] & 0xFF;
+        int m = k0 & 3;
+        if (m == 3) {
+            return k3 >= 128 ? k3 : 256;
+        }
+        switch (m) {
+            case 0: return 160;
+            case 1: return 192;
+            default: return 224; // m == 2
         }
     }
 

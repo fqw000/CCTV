@@ -12,6 +12,7 @@ import java.util.Random;
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
@@ -132,15 +133,34 @@ public final class Cctv {
         }
     }
 
-    /** SSL 工厂（懒初始化，全局单例）。 */
+    /**
+     * SSL 工厂（懒初始化，全局单例）。
+     *
+     * V10.10：显式锁定 TLSv1.2。Android 6.0.1 上 getInstance("TLS") 默认可能只
+     * 启用 TLSv1.0，而央视 CDN 自 2026-11-03 换发的新证书链（GeoTrust G2 TLS
+     * RSA4096 → DigiCert Global Root G2）所在节点普遍要求 TLSv1.2，老协议会被
+     * 拒握手（真机日志 SSLHandshakeException）。这里用 TLSv1.2 上下文并开启其
+     * 全部 cipher，兼容老系统又不牺牲握手能力。
+     */
     static javax.net.ssl.SSLSocketFactory sslFactory() throws Exception {
         SSLContext ctx = cachedCtx;
         if (ctx == null) {
-            ctx = SSLContext.getInstance("TLS");
+            try {
+                ctx = SSLContext.getInstance("TLSv1.2");
+            } catch (Exception e) {
+                ctx = SSLContext.getInstance("TLS");
+            }
             ctx.init(null, trustAll(), new SecureRandom());
             cachedCtx = ctx;
         }
         return ctx.getSocketFactory();
+    }
+
+    /** 在已建立的 SSLSocket 上强制启用 TLSv1.2（老系统兼容）。 */
+    static void tuneSslSocket(SSLSocket ssl) {
+        try {
+            ssl.setEnabledProtocols(new String[]{"TLSv1.2"});
+        } catch (Exception ignore) {}
     }
 
     /** 取 URL 的 host（日志用），失败返回 "?"。 */

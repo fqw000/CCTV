@@ -87,7 +87,7 @@ final class GuideScreen extends Screen {
 
     /* ==================== 几何 ==================== */
 
-    private float x0() { return Ui.dpf(170); }
+    private float x0() { return Ui.contentX(); }
     private float chW() { return Ui.dpf(116); }
     private float rowH() { return Ui.dpf(44); }
     private float gridX() { return x0() + chW(); }
@@ -149,7 +149,12 @@ final class GuideScreen extends Screen {
         float gx = gridX(), gw = gridW();
 
         // 标题
-        Ui.drawTextTop(c, "电视指南", x0, Ui.dpf(36), tTitle);
+        Ui.drawTextTop(c, "电视指南", x0, Ui.dpf(20), tTitle);
+
+        // V10.14：焦点频道名 + 节目名移到节目单上方；取消底部操作提示（按键说明见设置页）
+        String info = Channels.ALL.get(focusRow).name + " · " + nowTitleOf(focusRow);
+        Ui.drawTextTop(c, Ui.cut(info, tSub, gw * 0.8f), x0 + tTitle.measureText("电视指南") + Ui.dpf(16),
+                Ui.dpf(32), tSub);
 
         // 表头时间轴
         c.drawRect(x0, top - Ui.dpf(26), W - Ui.dpf(24), top, pHeader);
@@ -186,11 +191,7 @@ final class GuideScreen extends Screen {
             c.drawCircle(nx, top - Ui.dpf(26), Ui.dpf(3), pAccent);
         }
 
-        // 底部：焦点节目信息 + 按键提示
-        String info = Channels.ALL.get(focusRow).name + " · " + nowTitleOf(focusRow);
-        c.drawText(Ui.cut(info, tSub, gw * 0.62f), x0, H - Ui.dpf(12), tSub);
-        String hint = "确定 播放 · 菜单 回到现在 · 返回 侧边栏";
-        c.drawText(hint, W - Ui.dpf(24) - tSub.measureText(hint), H - Ui.dpf(12), tSub);
+        // V10.14：底部信息行与操作提示已移到上方/取消（按键说明见设置页）
     }
 
     private String nowTitleOf(int row) {
@@ -282,7 +283,7 @@ final class GuideScreen extends Screen {
         switch (keyCode) {
             case KeyEvent.KEYCODE_DPAD_LEFT:
                 if (count > 0 && focusProg > 0) { focusProg--; ensureVisible(); invalidate(); return true; }
-                act.focusNav();
+                act.goHome();
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
                 if (count > 0 && focusProg < count - 1) { focusProg++; ensureVisible(); invalidate(); return true; }
