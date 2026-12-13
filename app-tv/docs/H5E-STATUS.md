@@ -25,7 +25,7 @@
 
 - 分片依然是标准 MPEG-TS，`0x47` 同步字节、PAT/PMT/PES 都正常；
 - 被改写的是**视频 NAL 的载荷部分**，由网页里的 wasm 模块（`CNTV_jsdecLive8`）在喂给 MSE 之前**就地解密**；
-- 所以用 VLC 直接播原始分片：能打开、能出音轨，画面花屏/灰块——**音视频加密策略不同：音频明文，视频加密**。
+- 所以用 VLC 直接播原始分片：**多数情况能听到声音，画面花屏/灰块**——音频明文、视频加密，两者策略不同。
   这就是「有声音没画面」的机制来源。
 
 算法家族与点播（H5E VOD）同源，但**参数 profile 不能照搬**：
@@ -118,7 +118,7 @@ NAL type=7 @414 (SPS)  type=8 @443 (PPS)  type=5 @453 (IDR)
 | **A. stride 判错** | 全程间歇马赛克，位置随机 | **未解决**（本档主题） |
 | **B. 切片不从 IDR 起** | 开头 1~2 秒块状撕裂，之后正常 | PC 侧用 `trim_lead_blocks.py` 裁掉开头即可；**APK 内没有做**，因为它要靠缓冲换取启动延迟 |
 
-B 是可以工程绕过的，A 不行。**A 才是"没解决"的那一项。**
+B 是可以工程绕过的，A 不行。**A 才是「没解决」的那一项。**
 
 ---
 
@@ -146,7 +146,7 @@ wasm 里 stride **不是由 NAL 头算出来的**，它来自模块内部会话�
 |---|---|
 | 套点播 F5/F1 闭式公式 `BASE[le%6] \| key[idx]` | 直播 stride 观测值 138~221、142 全部落在 BASE 基表外，不吻合 |
 | 暴力搜 key 偏移 | type5 只有 offset=5 命中；type1 的 mask 来源不是 key 表 |
-| 调 `start` 偏移 | RSSP 32 是 128 个样本的稳定首个差异位，改 64（点播值）立刻全错 |
+| 调 `start` 偏移 | RBSP 32 是 128 个样本的稳定首个差异位，改 64（点播值）立刻全错 |
 | 按频道/码率分组给固定 stride | 同频道相邻两个 P 帧都可能不同 |
 | 靠 type25 门控过滤「不该解的 NAL」 | 直播**没有** type25，wasm 对 SPS 等也调用（但 SPS 实际未变，可直通） |
 
@@ -173,7 +173,7 @@ BK 明文（主，1080P，解码错误 0）
 | **卫视（26 路）** | **完全无法播** | `✗ 降级 H5E → ack!=yes: 该视频不存在` |
 
 V10.9 日志里 `✗ 降级 H5E` 出现 **44 次**，全部是卫视/无 VDN 源频道。
-也就是说：**H5E 这条备胎，对卫视是断的；对央视是"花着能用"。**
+也就是说：**H5E 这条备胎，对卫视是断的；对央视是「花着能用」。**
 
 ### 6.3 一个必须记住的副作用
 
@@ -225,9 +225,9 @@ adb logcat -s System.out:I | grep -E "降级 H5E|ack!=yes"
 | 文件 | 作用 | 在哪 |
 |---|---|---|
 | `src/com/cctv/live/H5e.java` | **APK 用的**纯 Java 内核（含两棵 stride 树） | 本仓库 |
-| `cctv_h5e_decrypt_live.hpp` | 纯 C++ 内核（LiveSession、`decrypt_ts_live`） | 研究仓 |
-| `live_stride_generated.inc` | wasm oracle 拟合出的 stride 决策树（C++ 版） | 研究仓 |
-| `live_decrypt_cli.cpp` / `live_decrypt_cli` | 可直接跑的 C++ CLI | 研究仓 |
+| `cctv_h5e_decrypt_live.hpp` | 纯 C++ 内核（LiveSession、`decrypt_ts_live`） | 仓库 `src/decrypt/` |
+| `live_stride_generated.inc` | wasm oracle 拟合出的 stride 决策树（C++ 版） | 仓库 `src/decrypt/` |
+| `live_decrypt_cli.cpp` / `live_decrypt_cli` | 可直接跑的 C++ CLI | 仓库 `src/decrypt/` |
 | `cctv-decrypt-tool/` | PC 端拉流 + 解密 + VLC 对照工具（含 `sample_bk`/`sample_decrypted`/`sample_encrypted`） | 交接包外 |
 | `h5e-research/cntv_live.wasm` / `.wat` | 官方 wasm 原件（92,626 B，V2.1.1，`CNTV_Time = Aug 24 2026`）与可读文本 | 交接包外 |
 | `h5e-research/oracle3.js` | 浏览器 hook 脚本（造 oracle 对） | 交接包外 |
