@@ -1,0 +1,51 @@
+央视频 BK 链路 · PC 端诊断台
+=============================
+
+用途：不装 APK，在电脑上完整走一遍 App 的拉流链路
+      （cKey 签名 -> bkliveinfo -> playlist -> TS 分片 -> 解 SPS 出分辨率）
+
+前提：装 Python 3.6+（https://www.python.org/downloads/ ，安装时勾选
+      "Add Python to PATH"）。没有第三方依赖。
+
+Windows：双击 "诊断-双击运行.bat"
+macOS / Linux：
+    python3 ysp_probe.py
+
+------------------------------------------------------------
+常用命令
+------------------------------------------------------------
+    python3 ysp_probe.py                测 CCTV-1（默认）
+    python3 ysp_probe.py cctv5          测指定频道
+    python3 ysp_probe.py --list         列出全部 52 个频道代号
+    python3 ysp_probe.py --all          连测 52 路，出汇总表
+    python3 ysp_probe.py --dns          三个 CDN 域名分别测 IPv4 / IPv6
+    python3 ysp_probe.py cctv1 --v4     强制 IPv4（复现电视 403 用这个）
+    python3 ysp_probe.py cctv1 --v6     强制 IPv6
+    python3 ysp_probe.py cctv1 --scan   域名 / 请求方式 / IP 三段扫描
+    python3 ysp_probe.py --url "<URL>"  只测一条现成 playurl
+
+------------------------------------------------------------
+看什么
+------------------------------------------------------------
+正常时每路都会打印：
+
+    playlist 200  736B  分片=3  EXT-X-KEY=False
+    首片     200  2118196B  1920x1080
+
+若 403，会直接打出 Via 头，据此判断落到哪套集群：
+
+    via=live*.l2naXX / l2nmXX        -> 直播 L2 集群，正常
+    via=ens-cache* / ens-vcache*     -> 边缘安全集群，回源常被拒（403666）
+    via=cache*.cn7783                -> 同上
+
+--scan 能列出这个域名 16 个 IP 里哪几个通、哪几个不通。
+--dns  能对比同一张票走 IPv4 与 IPv6 的差别（当前问题的关键）。
+
+------------------------------------------------------------
+背景
+------------------------------------------------------------
+App 端（Http.java）在 V10.1 为绕开"IPv6 不可路由"把 AAAA 全丢弃了，
+导致只能在 IPv4 上打转。而联通的家庭宽带 IPv4 出口被 CDN 回源拒绝
+（403666），IPv6 出口正常。所以电脑（走 IPv6）能通、电视（走 IPv4）全灭。
+
+先在本机跑 --v4 / --v6 确认这个判断，再改 App。

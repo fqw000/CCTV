@@ -1,0 +1,21 @@
+# 构建产物
+build/
+gen/
+*.apk.idsig
+
+# 打包产物（在 /workspace 外层生成，此处兜底）
+*.zip
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Python 缓存（tools/ysp_probe.py 运行产生）
+__pycache__/
+*.pyc
+
+# 真机日志体积大，按需提交；默认不忽略（docs/logs 要留档）
+# docs/logs/*.txt

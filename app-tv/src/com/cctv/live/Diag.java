@@ -1,0 +1,58 @@
+package com.cctv.live;
+
+import android.util.Log;
+
+/**
+ * 极简诊断通道。
+ *
+ * 电视上没法 attach 调试器，用户能提供的只有 logcat 和一张屏幕照片，
+ * 所以这里做两件事：
+ *   1. 每条状态/异常同时写 Log.i("CCTV", …) 和 System.out（`*:S` 的过滤里也留有 System.out:V 就能抓到）；
+ *   2. 把最后一条错误留在内存里，播放器 HUD 直接画在屏幕上——用户拍张照我们就知道卡在哪一步。
+ */
+final class Diag {
+    private Diag() {}
+
+    static volatile String where = "";   // 当前处于哪一步
+    static volatile String err = "";     // 最后一条错误（空 = 正常）
+    static volatile String src = "";     // 当前线路 host / 协议
+    static volatile long bytes = 0;      // 已推给播放器的字节数
+    static volatile int segs = 0;        // 已推送分片数
+
+    static void log(String s) {
+        Log.i("CCTV", s);
+        System.out.println("CCTV| " + s);
+    }
+
+    static void step(String s) {
+        where = s;
+        log("· " + s);
+    }
+
+    static void fail(String at, Throwable t) {
+        String msg = t == null ? "未知错误" : (t.getClass().getSimpleName()
+                + (t.getMessage() == null ? "" : ": " + t.getMessage()));
+        err = at + " → " + msg;
+        log("✗ " + err);
+        if (t != null) t.printStackTrace(System.out);
+    }
+
+    static void drop(Throwable t) {
+        if (t != null) t.printStackTrace(System.out);
+    }
+
+    static void reset() {
+        err = "";
+        where = "";
+        src = "";
+        bytes = 0;
+        segs = 0;
+    }
+
+    /** HUD 上显示的一行：有错报错，没错报进度 */
+    static String line() {
+        if (err != null && err.length() > 0) return "✗ " + err;
+        if (where != null && where.length() > 0) return where;
+        return "";
+    }
+}

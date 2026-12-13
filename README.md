@@ -19,6 +19,7 @@
 - [播放验证截图](#播放验证截图)
 - [特性](#特性)
 - [目录结构](#目录结构)
+- [TV 端 APK（app-tv/）](#tv-端-apkapp-tv)
 - [快速开始](#快速开始)
 - [接口清单（速查）](#接口清单速查)
 - [节目单与回放](#节目单与回放)
@@ -101,6 +102,24 @@ CCTV/
 │   ├── 07-维护手册.md                接口维护与认证体系维护方式
 │   ├── 08-阶段进展总结.md            本地测试通过结论 + EPG/回放新增
 │   └── ARCHITECTURE.md               技术架构与算法细节
+├── app-tv/                          ★ TV 端 APK 工程（Android 6.0.1，52 路直播）
+│   ├── 00-从这里开始.md              三分钟上手
+│   ├── README.md                     架构 / UI / 播放链路 / 版本演进 / 频道表
+│   ├── docs/
+│   │   ├── HANDOVER.md               交接手册：环境、adb、构建、代码地图、坑点
+│   │   ├── COMBAT-LOG.md             403 排错的六轮全过程 + 决策树
+│   │   ├── API.md                    接口 / cKey 签名 / vkey 语义 / 52 路频道表
+│   │   └── logs/logcat-V10.9-1213.txt  V10.9 真机全量日志
+│   ├── tools/
+│   │   ├── ysp_probe.py              PC 端诊断台（不装 APK 复现整条链路）
+│   │   ├── check-env.sh              本地环境自检
+│   │   └── 说明.txt                  诊断台命令速查
+│   ├── src/com/cctv/live/            19 个 Java 文件 / 5471 行
+│   ├── res/                          启动图标 + TV banner（无布局文件）
+│   ├── AndroidManifest.xml
+│   ├── build.sh                      aapt2 → javac → d8 → zipalign → apksigner
+│   ├── cctv.jks                      签名密钥（storepass/keypass: cctv2026）
+│   └── cctv-live.apk                 V10.9 已签名产物
 ├── src/
 │   ├── fetch/
 │   │   ├── cctv_live.py              m3u8 提取脚本（auth-key 签名）
@@ -135,6 +154,48 @@ CCTV/
     ├── playtest/                     浏览器播放测试脚本
     └── trim_lead_blocks.py           解密后自动裁剪开头花屏段（交付工具）
 ```
+
+---
+
+## TV 端 APK（`app-tv/`）
+
+本仓库除了 PC 端的解密研究，还包含一个**能装在电视上的完整播放器**：
+`app-tv/`，93 KB、零第三方依赖、零 NDK、零图片，小米电视 4A / Android 6.0.1 实测可运行。
+
+| 维度 | 说明 |
+|---|---|
+| 频道 | **52 路**（央视 26 + 卫视 26），全部 1920×1080 明文 HLS |
+| 线路 | BK 明文通道为主（绕开 H5E），VDN 官网线路兜底，H5E 解密做第三重 |
+| 界面 | 五屏纯 `Canvas` 自绘（首页/频道/指南/播放/设置），遥控器焦点状态机 |
+| 体积 | APK 93 KB，dex 126 KB |
+| 代码 | 19 个 Java 文件 / 5471 行 |
+
+### 它解决了什么
+
+C++ 解密内核解决的是「**拿到明文 TS**」，TV 端解决的是「**在电视上连续播放**」——
+两者是不同问题：分片时间戳要重写、播放器会被反复重建、CDN 会 403、老系统 IPv6 不可路由……
+这些坑在 `app-tv/docs/COMBAT-LOG.md` 里逐条记录了。
+
+### 当前状态（重要）
+
+**V10.9 在真机上播放未通**：家庭宽带的 IPv4 出口被 CDN 全量回源拒绝（`403(403666)`），
+而同一网络的 PC（IPv6 出口）跑诊断台是 40/52 通过。根因锁定在协议族 ——
+`Http.java` 在 V10.1 为绕开「IPv6 不可路由」把 AAAA 全丢弃了，需要改成双栈。
+详细的证据链与实现方案见 `app-tv/README.md` 第十七节与 `app-tv/docs/HANDOVER.md` 第 9 节。
+
+### 上手
+
+```bash
+cd app-tv
+bash tools/check-env.sh          # 环境自检（JDK / SDK / adb / Python）
+python3 tools/ysp_probe.py cctv1 # 先验证网络侧（不装包）
+bash build.sh                    # 构建
+adb connect <电视IP>:5555
+adb install -r cctv-live.apk
+```
+
+完整交接资料：**[`app-tv/docs/HANDOVER.md`](app-tv/docs/HANDOVER.md)**
+（环境搭建、adb 连电视、代码地图、调试工作流、18 条坑点、下一步 TODO）。
 
 ---
 
