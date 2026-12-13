@@ -33,8 +33,9 @@ adb install -r cctv-live.apk
 
 1. `actions/checkout@v4` 拉取源码。
 2. `actions/setup-java@v4` 安装 **Temurin JDK 17**（`sdkmanager` 16+ 要求 JDK 17）。
-3. `android-actions/setup-android@v3` + `sdkmanager` 安装 `platforms;android-23`
-   与 `build-tools;36.0.0`（与本机构建工具链一致）。
+3. 直接调用 runner 预装的 `sdkmanager` 安装 `platforms;android-23` 与 `build-tools;36.0.0`
+   （与本机构建工具链一致）。不依赖 `setup-android` action——它与新版 cmdline-tools 不兼容，
+   会去找已不存在的 `tools` 包而失败。
 4. 再切回 **Temurin JDK 11** 用于编译（`build.sh` 的 `-source/-target 8 -bootclasspath` 在 11 下验证通过）。
 5. `cd app-tv && bash build.sh`：aapt2 → javac → d8 → 合并 so → zipalign → apksigner。
 6. 从 `AndroidManifest.xml` 读取 `versionName`，重命名带版本的产物。
