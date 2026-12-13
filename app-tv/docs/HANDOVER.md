@@ -35,7 +35,7 @@
 | 产物 | `cctv-live.apk`（约 95 KB） |
 | 播放链路 | `BkChannel`(取票) → `LiveProxy`(本地代理拉流) → `VideoView`(播放) |
 | **当前状态** | **播放不通**：家庭宽带 IPv4 出口被 CDN 全量拒绝，需 V10.10 双栈改造 |
-| **H5E 解密状态** | **未解决（约 70%）**：IDR 的 stride 已能离线盲求（画面清晰），但 **720p 流的 P 帧解不开**，降级线路仍花屏 + 卫视无源 → [`H5E-STATUS.md`](H5E-STATUS.md) |
+| **H5E 解密状态** | **基本跑通（约 85%）**：stride 可离线盲求、**整片复用**，6 频道 11 分片里 **9 片画面完全清晰**；剩体育类高码率流局部错位；卫视仍无 VDN 源 → [`H5E-STATUS.md`](H5E-STATUS.md) |
 
 **三句话说明现在的困境**：
 
@@ -494,7 +494,8 @@ Accept: application/vnd.apple.mpegurl,application/json,*/*
 > VDN 是黑屏/花屏的元凶：BK 一失败就降级到它，于是「有声音没画面」。
 > 卫视降级必然全黑（VDN 没有卫视源，`ack!=yes`）。
 >
-> 而 VDN 这条线本身要过 H5E 解密，**解密只做到 65%**：stride 判错就成片马赛克。
+> 而 VDN 这条线本身要过 H5E 解密。**当时的拟合树会判错 stride，成片马赛克**；
+> 后续离线盲试已能解干净（9/11 分片），但还没接进 APK。
 > 所以「降级成功」不等于「能看」——判断依据见 [`H5E-STATUS.md`](H5E-STATUS.md) 第 3 节。
 
 ---
@@ -521,7 +522,7 @@ Accept: application/vnd.apple.mpegurl,application/json,*/*
 | 9 | `concealing 3600 errors in I frame` | PES 长度没重算 + 首帧没预热 |
 | 10 | `what=100`（`MEDIA_ERROR_UNKNOWN`） | 不是解码失败，是**首片等了 14 秒**（LibVLC caching 仅 1~2 s） |
 | 11 | 反复重建播放器 | 每次 `setVideoURI` 都会重建；切台要主动取消旧连接 |
-| 12 | 只有声音没画面 | 降级到了 H5E 线路（音频不加密、视频加密），不是 bug 是兜底代价。**别指望降级后清晰**：stride 未攻克，type1 准确率仅 55% |
+| 12 | 只有声音没画面 | 降级到了 H5E 线路（音频不加密、视频加密），不是 bug 是兜底代价。旧拟合树 type1 准确率仅 55%，所以降级画面会花；离线盲试可解干净但尚未接入 |
 | 13 | `segSequence()` 只认纯数字 | cctv5 的分片带前缀，曾被整体跳过 |
 
 ### 8.3 系统与构建
