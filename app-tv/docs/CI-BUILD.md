@@ -32,12 +32,13 @@ adb install -r cctv-live.apk
 工作流在 `ubuntu-latest` 上依次执行：
 
 1. `actions/checkout@v4` 拉取源码。
-2. `actions/setup-java@v4` 安装 **Temurin JDK 11**。
+2. `actions/setup-java@v4` 安装 **Temurin JDK 17**（`sdkmanager` 16+ 要求 JDK 17）。
 3. `android-actions/setup-android@v3` + `sdkmanager` 安装 `platforms;android-23`
    与 `build-tools;36.0.0`（与本机构建工具链一致）。
-4. `cd app-tv && bash build.sh`：aapt2 → javac → d8 → 合并 so → zipalign → apksigner。
-5. 从 `AndroidManifest.xml` 读取 `versionName`，重命名带版本的产物。
-6. 上传 Artifact；若为 `v*` tag，另发 Release。
+4. 再切回 **Temurin JDK 11** 用于编译（`build.sh` 的 `-source/-target 8 -bootclasspath` 在 11 下验证通过）。
+5. `cd app-tv && bash build.sh`：aapt2 → javac → d8 → 合并 so → zipalign → apksigner。
+6. 从 `AndroidManifest.xml` 读取 `versionName`，重命名带版本的产物。
+7. 上传 Artifact；若为 `v*` tag，另发 Release。
 
 `build.sh` 通过环境变量适配 CI：`ANDROID_SDK_ROOT` / `ANDROID_HOME` / `JAVA_HOME`
 由 Actions 注入，`BUILD_TOOLS_VERSION` 默认 `36.0.0`。本机不设置这些时沿用各自默认路径。

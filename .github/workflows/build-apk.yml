@@ -18,11 +18,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up JDK 11
+      # sdkmanager（cmdline-tools 16+）要求 JDK 17，先用 17 装 SDK
+      - name: Set up JDK 17 (for SDK tools)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '11'
+          java-version: '17'
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -31,6 +32,13 @@ jobs:
         run: |
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
           sdkmanager --install "platforms;android-23" "build-tools;36.0.0"
+
+      # 编译用 JDK 11：build.sh 的 -source/-target 8 -bootclasspath 在 11 下验证通过
+      - name: Set up JDK 11 (for build)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
 
       - name: Build signed APK
         working-directory: app-tv
