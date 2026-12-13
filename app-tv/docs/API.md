@@ -57,7 +57,8 @@ Referer: https://tv.cctv.com/
 
 > **H5E 解密的当前进度（未解决）**：加密结构已全部拆开（TEA-16 / 4 字节 G 变换 / 起点 RBSP 32 / 无 type25 门控），
 > 唯一缺口是 cell 间距 `stride` 没有闭式公式，现用决策树拟合（type1 55% / type5 27%），表现为间歇马赛克。
-> 工程完成度约 65%，详见 [`H5E-STATUS.md`](H5E-STATUS.md)。**不要把它当成「已经通了」的线路。**
+> 工程完成度约 70%：IDR 已能盲求 stride（画面清晰），但 720p 流的 P 帧仍解不开，
+> 详见 [`H5E-STATUS.md`](H5E-STATUS.md)。**不要把它当成「已经通了」的线路。**
 
 ---
 
