@@ -35,6 +35,7 @@
 | 产物 | `cctv-live.apk`（约 95 KB） |
 | 播放链路 | `BkChannel`(取票) → `LiveProxy`(本地代理拉流) → `VideoView`(播放) |
 | **当前状态** | **播放不通**：家庭宽带 IPv4 出口被 CDN 全量拒绝，需 V10.10 双栈改造 |
+| **H5E 解密状态** | **未解决（约 65%）**：结构全通、stride 无公式，降级线路花屏 + 卫视无源 → [`H5E-STATUS.md`](H5E-STATUS.md) |
 
 **三句话说明现在的困境**：
 
@@ -276,7 +277,7 @@ sed -i '' 's/CCTV Live V10.9/CCTV Live V10.10/' src/com/cctv/live/Nav.java
 |---|---|---|---|
 | `MainActivity.java` | 610 | 五屏调度、`VideoView` 生命周期、遥控键分发、`src` 调试钩子 | 低 |
 | `LiveProxy.java` | **910** | **本地 HTTP 代理**：取流→拉 playlist→下 TS 分片→拼接推给播放器；403 处理与线路轮转都在这里 | **高** |
-| `H5e.java` | 665 | H5E 解密内核（备用线路用，纯 Java 移植） | 低 |
+| `H5e.java` | 665 | H5E 解密内核（备用线路用，纯 Java 移植）。**结构全通，stride 仍是 wasm oracle 拟合的 88 行决策树，花屏未消除**——[`H5E-STATUS.md`](H5E-STATUS.md) | 低（要动它就是攻 stride） |
 | `Http.java` | 470 | **自写 HTTP/1.1 客户端**：DNS 解析、IP 池、逐 IP 重试、TLS、302、chunked | **高** |
 | `BkChannel.java` | 461 | **取票**：cKey 签名（TEA+XOR）→ `bkliveinfo` → 解析出 playurl 列表；含 52 路频道参数表 | 中 |
 | `GuideScreen.java` | 331 | 电视指南（EPG 网格） | 低 |
@@ -492,6 +493,9 @@ Accept: application/vnd.apple.mpegurl,application/json,*/*
 
 > VDN 是黑屏/花屏的元凶：BK 一失败就降级到它，于是「有声音没画面」。
 > 卫视降级必然全黑（VDN 没有卫视源，`ack!=yes`）。
+>
+> 而 VDN 这条线本身要过 H5E 解密，**解密只做到 65%**：stride 判错就成片马赛克。
+> 所以「降级成功」不等于「能看」——判断依据见 [`H5E-STATUS.md`](H5E-STATUS.md) 第 3 节。
 
 ---
 
@@ -517,7 +521,7 @@ Accept: application/vnd.apple.mpegurl,application/json,*/*
 | 9 | `concealing 3600 errors in I frame` | PES 长度没重算 + 首帧没预热 |
 | 10 | `what=100`（`MEDIA_ERROR_UNKNOWN`） | 不是解码失败，是**首片等了 14 秒**（LibVLC caching 仅 1~2 s） |
 | 11 | 反复重建播放器 | 每次 `setVideoURI` 都会重建；切台要主动取消旧连接 |
-| 12 | 只有声音没画面 | 降级到了 H5E 线路（音频不加密、视频加密），不是 bug 是兜底代价 |
+| 12 | 只有声音没画面 | 降级到了 H5E 线路（音频不加密、视频加密），不是 bug 是兜底代价。**别指望降级后清晰**：stride 未攻克，type1 准确率仅 55% |
 | 13 | `segSequence()` 只认纯数字 | cctv5 的分片带前缀，曾被整体跳过 |
 
 ### 8.3 系统与构建
@@ -663,6 +667,7 @@ boolean force4 = prefs.getBoolean("forceIpv4", false);
 | `docs/logs/logcat-V10.9-1213.txt` | V10.9 真机全量日志（4528 行），当前 403 的第一现场 |
 | `docs/COMBAT-LOG.md` | 403 排错全过程（五轮，含被推翻的结论） |
 | `docs/API.md` | 接口与参数速查表 |
+| `docs/H5E-STATUS.md` | **H5E 解密进度档案**（拆开了什么 / 卡在哪 / 三条攻关路线 / 复现命令） |
 | `tools/ysp_probe.py` | PC 诊断台（v2，含 `--dns` / `--v4` / `--v6`） |
 | `tools/check-env.sh` | 环境自检（JDK/SDK/adb/Python/项目文件） |
 | `screenshots/` | 模拟器逐屏截图 |
@@ -677,6 +682,9 @@ boolean force4 = prefs.getBoolean("forceIpv4", false);
 | `/workspace/cctv_epg.py` | EPG 接口脚本 |
 
 > H5E 完美化（精确逆向 wasm）已降级为「BK 全线失效」时才启动的备选，当前优先级在双栈之后。
+> **但请注意：它不是「已完成的历史包袱」，而是「卡在 stride 的半成品」**——
+> 进度、分项百分比与可复核数据都在 [`H5E-STATUS.md`](H5E-STATUS.md)，
+> 改动前先读那份，不要只看这里的一句话结论。
 
 ---
 
