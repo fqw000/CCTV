@@ -5,7 +5,8 @@ CCTV 节目单(EPG) + 回放(timeshift) 查询工具
 
 两个能力：
   1) 节目单：调 api.cntv.cn/epg/getEpgInfoByChannelNew 拿某频道某天的完整节目列表
-  2) 回放：基于 VDN 调度返回的 hls_cdrm_timeshift + begintimeabs=<节目 startTime>
+  2) 回放：基于 VDN 调度返回的 hls_cdrm_timeshift
+           + begintimeabs=<startTime*1000>&endtimeabs=<endTime*1000>（均为毫秒，成对）
            拿到该时段的历史时移 m3u8（H5E 加密线路，需配合 h5e 解密）
 
 用法：
@@ -99,9 +100,14 @@ def _status(start, end):
     return ''
 
 
-def get_replay_m3u8(channel, start_time, br=None, timeout=20):
+def get_replay_m3u8(channel, start_time, end_time=None, br=None, timeout=20):
     """取某时段回放 m3u8（VDN 时移线路，H5E 加密）。
-    复用 cctv_live.get_m3u8 拿到调度结果，再拼 begintimeabs。"""
+
+    复用 cctv_live.get_m3u8 拿到调度结果，再拼回看定位参数。
+    ★ 关键：begintimeabs / endtimeabs 均为【毫秒级（13 位）】，且必须成对：
+        begintimeabs = startTime(秒) * 1000
+        endtimeabs   = endTime(秒)   * 1000
+    只传秒级或漏传 endtimeabs 会定位到回看窗口最早位置（实测，见文档）。"""
     import cctv_live as C
     sched = C.get_m3u8(channel, timeout=timeout)
     if not sched.get('ok'):
@@ -109,15 +115,19 @@ def get_replay_m3u8(channel, start_time, br=None, timeout=20):
     tsurl = sched.get('hls_timeshift') or sched.get('hls_cdrm')
     if not tsurl:
         return {'ok': False, 'error': '调度未返回时移 m3u8'}
+    start = int(start_time)
+    end = int(end_time) if end_time else start + 3600
     sep = '&' if '?' in tsurl else '?'
-    replay_url = '%s%sbegintimeabs=%s' % (tsurl, sep, int(start_time))
+    replay_url = '%s%sbegintimeabs=%d&endtimeabs=%d' % (tsurl, sep, start * 1000, end * 1000)
     if br:
         replay_url += '&BR=%s' % br
     return {
         'ok': True,
         'channel': channel,
-        'start_time': int(start_time),
-        'start_time_str': datetime.datetime.fromtimestamp(int(start_time)).strftime('%Y-%m-%d %H:%M:%S'),
+        'start_time': start,
+        'start_time_str': datetime.datetime.fromtimestamp(start).strftime('%Y-%m-%d %H:%M:%S'),
+        'end_time': end,
+        'end_time_str': datetime.datetime.fromtimestamp(end).strftime('%Y-%m-%d %H:%M:%S'),
         'master_m3u8': replay_url,
         'auth_key': sched.get('auth_key'),
         'headers': {'User-Agent': UA, 'Referer': 'https://tv.cctv.com/'},
@@ -190,7 +200,7 @@ def main():
         if '--pick' in argv:
             idx = int(argv[argv.index('--pick') + 1])
             it = rl['items'][idx]
-            info = get_replay_m3u8(channel, it['start'])
+            info = get_replay_m3u8(channel, it['start'], it['end'])
             print('\n节目: %s' % it['title'])
             print(json.dumps(info, ensure_ascii=False, indent=2))
         else:

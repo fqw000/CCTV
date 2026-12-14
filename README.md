@@ -292,7 +292,9 @@ cd src/fetch && python3 -c "import bk; print(bk.playurls('cctv5')[0])"
 ## 节目单与回放
 
 央视官网节目单页面的数据来自 `api.cntv.cn/epg/getEpgInfoByChannelNew`（从页面 `getEpgById()` 提取）。
-回放不使用独立接口，而是复用 VDN 的**时移线路**：在 `hls_cdrm_timeshift` 地址后追加 `begintimeabs=<节目开始时间戳>` 即可定位到历史时段。
+回放不使用独立接口，而是复用 VDN 的**时移线路**：在 `hls_cdrm_timeshift` 地址后**成对**追加两个**毫秒级**定位参数
+`begintimeabs=<startTime×1000>&endtimeabs=<endTime×1000>` 即可定位到历史时段。
+完整接口规范见 [`docs/10-回看接口说明.md`](docs/10-回看接口说明.md)。
 
 ```bash
 cd src/fetch
@@ -302,6 +304,11 @@ python3 cctv_epg.py epg cctv5 2026-12-12         # 指定日期
 python3 cctv_epg.py epg cctv5 --now              # 只看当前/未来节目
 python3 cctv_epg.py replay cctv5 2026-12-12      # 列出可回看节目 + 回放 m3u8
 python3 cctv_epg.py replay cctv5 --pick 3        # 第 3 个节目的回放地址详情
+
+# 回看端到端取流 + H5E 解密 + 本地播放（生成 local.m3u8，VLC 直接打开）：
+python3 replay_test.py cctv5                     # 回看今天最近一个已结束节目
+python3 replay_test.py cctv5 --pick 3 --n 15     # 选第 3 个节目，取 15 片
+python3 replay_test.py cctv5 --stime 1797192000 --etime 1797197400   # 直接指定起止(秒)
 ```
 
 输出示例（`epg`）：
@@ -313,7 +320,10 @@ python3 cctv_epg.py replay cctv5 --pick 3        # 第 3 个节目的回放地�
   ...
 ```
 
-> **注意**：回放 m3u8 走 `hls_cdrm_timeshift`，属 **H5E 加密线路**，VLC 直接打开会花屏，需配合 `src/decrypt` 的解密内核；`cctv_epg.py` 已封装取址与 `auth-key`，只负责拿到地址。回看范围通常为最近 7 天。
+> **注意**：回放 m3u8 走 `hls_cdrm_timeshift`，属 **H5E 加密线路**，VLC 直接打开会花屏，需配合 `src/decrypt` 的解密内核；
+> `cctv_epg.py` 已封装取址与 `auth-key`，`replay_test.py` 进一步封装了解密 + 本地播放。
+> **回看定位参数必须是毫秒级（13 位）且 `begintimeabs`/`endtimeabs` 成对出现**（旧版秒级写法会定位错乱）。
+> 官方宣称回看窗口 7 天，实测当前 CDN 约 13 天（随节点而异）。详见 [`docs/10-回看接口说明.md`](docs/10-回看接口说明.md)。
 
 ---
 

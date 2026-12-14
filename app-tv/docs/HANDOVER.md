@@ -527,6 +527,20 @@ Accept: application/vnd.apple.mpegurl,application/json,*/*
 > 现已换成 m=3 闭式（约 75% IDR 直接算对）+ type1 恒 224，端到端复验 5 频道不劣于离线盲试最优。
 > 所以「降级成功」不等于「能看」——判断依据见 [`H5E-STATUS.md`](H5E-STATUS.md) 第 3 节。
 
+### 7.5 回看（timeshift）接口状态（2026-12-14 摸清，尚未接 UI）
+
+- 回看与直播**共用 VDN 调度入口**，区别只在：取 `manifest.hls_cdrm_timeshift`，再**成对**拼
+  **毫秒级**定位参数 `begintimeabs=<startTime×1000>&endtimeabs=<endTime×1000>`。
+- 旧写法（秒级 + 漏 `endtimeabs`）会定位错乱，已勘误并修复 `src/fetch/cctv_epg.py`。
+- 回看分片与直播同种 **H5E 加密**，解密链路完全复用 `H5e.java`；TS 时间戳为绝对 Unix 秒，需 `retimestampTs`。
+- 回看窗口官方 7 天、实测约 13 天（随 CDN 节点而异）。
+- 完整规范（含 auth-key 签名、逐步骤 URL/请求头/响应、curl 示例、APK 接入伪代码）：
+  仓库根 [`docs/10-回看接口说明.md`](../../docs/10-回看接口说明.md)。
+- 本地端到端测试工具：`src/fetch/replay_test.py`（取流 + H5E 解密 + 生成 `local.m3u8` 供 VLC 播放）。
+- **接入 APK 的最小改动**：`Cctv.java` 新增 `getTimeshiftM3u8(channel, startSec, endSec)`，
+  `LiveProxy` 取流入口从直播 master 切到回看 master，`selectVariant`/`fetchSegment`/H5e/`retimestampTs` 原样复用；
+  入口落点 `GuideScreen` 已结束节目加「回看」动作。
+
 ---
 
 ## 8. 已知坑（踩过的都在这）
@@ -709,7 +723,8 @@ boolean force4 = prefs.getBoolean("forceIpv4", false);
 |---|---|
 | `/workspace/h5e-research/` | 央视频官方 wasm 原件（92 KB，V2.1.1）、`.wat`、导出表。**仅当需要完美化 H5E 时才用** |
 | `/workspace/cctv-decrypt-tool/` | C++ 版 H5E 解密工具（PC 端） |
-| `/workspace/cctv_epg.py` | EPG 接口脚本 |
+| `/workspace/cctv_epg.py` | EPG + 回看接口脚本（已修复毫秒级成对定位，见 §7.5） |
+| `/workspace/cctv-local-test/` | 本地取流/解密验证套件（含 `replay_test.py` 回看端到端测试） |
 
 > H5E 完美化（精确逆向 wasm 求 25% 非 m=3 的闭式）已降级为「BK 全线失效」时才启动的备选，当前优先级在双栈之后。
 > **请注意：核心 stride 已大部分解决（m=3 闭式 75% + type1 恒 224，APK 已落地）**，
