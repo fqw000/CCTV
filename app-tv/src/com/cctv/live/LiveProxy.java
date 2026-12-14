@@ -92,6 +92,32 @@ public final class LiveProxy {
     private long nextBkRecoverAt = 0L;      // 下次允许回切的时刻（冷却/节流）
     private static volatile String bkRecoverNote = ""; // 给覆盖层展示的退出提示
 
+    /* ===== V10.30：实际进入 H5E 播放时的一次性提示 =====
+     * 提示只挂在 syncPlayInfo 这个线路标签唯一权威写入点上，避免取票/降级/回切
+     * 多处重复触发。每次推流开始时重新武装；BK→H5E 或换台后再次进入 H5E
+     * 都会提示一次，H5E 内循环拉流/重试不会重复弹。
+     */
+    private static final Object H5E_NOTICE_LOCK = new Object();
+    private static volatile boolean h5eNoticeArmed = true;
+    private static volatile Runnable h5eNotice = null;
+
+    /** 由 Activity 注入 UI 线程回调；Activity 销毁时必须清空。 */
+    static void setH5eNotice(Runnable r) { h5eNotice = r; }
+
+    private static void armH5eNotice() {
+        synchronized (H5E_NOTICE_LOCK) { h5eNoticeArmed = true; }
+    }
+
+    private static void notifyH5eOnce() {
+        Runnable r;
+        synchronized (H5E_NOTICE_LOCK) {
+            if (!h5eNoticeArmed) return;
+            h5eNoticeArmed = false;
+            r = h5eNotice;
+        }
+        if (r != null) r.run();
+    }
+
     /** 供覆盖层显示：BK 回切用尽时的常驻提示（仅在官网线路时有意义）。 */
     static String recoverNote() { return bkRecoverNote; }
 
@@ -241,6 +267,8 @@ public final class LiveProxy {
                     "1080P", true);
         } else {
             PlayInfo.set("官网 H5E", PlayInfo.qualityOfVariant(url), false);
+            // V10.30：线路标签确认已落到 H5E，才弹出一次性网络波动提示。
+            notifyH5eOnce();
         }
     }
 
@@ -339,6 +367,7 @@ public final class LiveProxy {
         activeStream = task;
         PlayInfo.set("线路获取中…", "", false); // V10.17：换台瞬间即给占位，避免残留上一频道线路
         bkRecoverNote = ""; // 新频道/重连：清掉上一频道的回切退出提示
+        armH5eNotice();     // V10.30：每次推流只提示一次 H5E 网络波动
 
         // V10.27：用户播放列表里的频道直接用第三方 m3u8，BK/H5E 不参与。
         String directUrl = PlaylistRepo.urlOf(channel);

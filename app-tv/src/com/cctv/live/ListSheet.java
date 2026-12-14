@@ -61,8 +61,8 @@ final class ListSheet extends Screen {
     protected void onDraw(Canvas c) {
         float W = getWidth(), H = getHeight();
         c.drawRect(0, 0, W, H, pDim);
-        float x = Ui.contentX();
-        float w = Math.min(Ui.dpf(560), W - x - Ui.dpf(40));
+        float w = Math.min(Ui.dpf(560), Ui.panelW(W));
+        float x = (W - w) / 2f;
         float top = panelTop();
         float bottomH = Ui.dpf(34) + Math.min(items.length, VIS) * rowH() + Ui.dpf(34);
         Ui.rr(c, x, top, x + w, top + bottomH, Ui.dpf(14), pPanel);

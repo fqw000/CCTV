@@ -9,105 +9,147 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * V10.28：输入系统重设计。
- *  - 支持单字段与「名称 + URL」双字段（同一弹窗，不再分两次弹窗）；
- *  - 遥控器焦点可在输入框与确定/取消之间移动，确定不再默认高亮误导；
- *  - 提交前按类型校验：名称非空、URL 必须为合法 http(s) 地址；
- *  - 校验失败在弹窗内显示红字错误，保留输入不关闭。
+ * V10.29/V10.31：输入系统按 UHF IPA 表单语言重设计。
+ *  - 标题栏：左侧橙色返回箭头 + 居中标题 + 分割线；
+ *  - 字段标签在输入框上方（灰小字），输入框带 i.e./例如 占位符；
+ *  - 底部单一主按钮（保存/确定）缩小并水平居中，面板高度按内容收缩；
+ *  - 遥控器方向键在字段与按钮间移动焦点，确认键在字段时下移到按钮、在按钮时提交；
+ *  - 提交前按类型校验：名称非空、URL 必须为合法 http(s) 地址；失败显示红字并保留输入。
  */
 final class InputScreen extends FrameLayout {
 
     interface Cb { void onDone(String text); void onCancel(); }
     interface Cb2 { void onDone(String name, String url); void onCancel(); }
 
-    private final TextView titleView;
+    private final LinearLayout panel;
+    private final TextView titleView, label1, label2, errView;
     private final EditText field1, field2;
-    private final TextView errView;
-    private final Button ok, cancel;
-    private final GradientDrawable bgField1, bgField2, bgOk, bgCancel;
+    private final TextView ok;
+    private final GradientDrawable bgField1, bgField2, bgOk;
+    private final View divider;
 
     private Cb cb;
     private Cb2 cb2;
     private boolean pairMode = false;
-    private boolean urlField = false;     // field2 是否为 URL 字段（需校验）
-    private boolean nameRequired = true;  // field1 是否必填
-    private int focus = 0;                // 0=字段1 1=字段2 2=确定 3=取消
+    private boolean urlField = false;
+    private boolean nameRequired = true;
+    private int focus = 0;   // 字段索引 0/1，==字段数 时为主按钮
 
     InputScreen(MainActivity a) {
         super(a);
-        setBackgroundColor(0xD908080A);
+        setBackgroundColor(0xE808080A);
         setVisibility(View.GONE);
         setClickable(true);
 
-        FrameLayout panel = new FrameLayout(a);
-        panel.setBackgroundColor(0xFF1C1C1E);
-        LayoutParams pp = new LayoutParams(
-                LayoutParams.MATCH_PARENT, Ui.dp(300));
+        // V10.31：垂直流式布局，软键盘 adjustResize 时控件自然排列，不再重叠。
+        // 面板改为固定上限宽度并水平居中，减少右侧空白；高度由内容决定。
+        LinearLayout col = new LinearLayout(a);
+        col.setOrientation(LinearLayout.VERTICAL);
+        panel = col;
+        GradientDrawable panelBg = new GradientDrawable();
+        panelBg.setCornerRadius(Ui.dpf(16));
+        panelBg.setColor(0xFF1C1C1E);
+        panelBg.setStroke(Ui.dp(1), 0x20FFFFFF);
+        panel.setBackground(panelBg);
+        int panelWpx = Math.min(Ui.dp(520), Math.max(Ui.dp(280), (int) Ui.panelW(Ui.screenW)));
+        FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(
+                panelWpx, LayoutParams.WRAP_CONTENT);
         pp.gravity = Gravity.CENTER;
-        pp.leftMargin = Ui.dp(60); pp.rightMargin = Ui.dp(60);
         addView(panel, pp);
 
+        // 标题栏：橙色返回箭头 + 居中标题（同一水平行）
+        FrameLayout bar = new FrameLayout(a);
+        TextView back = new TextView(a);
+        back.setText("‹");
+        back.setTextColor(Ui.ACCENT);
+        back.setTextSize(28f);
+        back.setPadding(Ui.dp(12), 0, 0, 0);
+        FrameLayout.LayoutParams bk = new FrameLayout.LayoutParams(Ui.dp(40), Ui.dp(40));
+        bk.gravity = Gravity.LEFT | Gravity.CENTER_VERTICAL;
+        bar.addView(back, bk);
         titleView = new TextView(a);
         titleView.setTextColor(Ui.ACCENT);
-        titleView.setTextSize(17f);
-        titleView.setPadding(Ui.dp(20), Ui.dp(12), Ui.dp(20), Ui.dp(4));
-        panel.addView(titleView, new LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(40)));
+        titleView.setTextSize(16f);
+        titleView.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, Ui.dp(40));
+        tp.leftMargin = Ui.dp(40); tp.rightMargin = Ui.dp(40);
+        bar.addView(titleView, tp);
+        addRow(bar, Ui.dp(40), 0, 0, 0, 0);
 
+        divider = new View(a);
+        divider.setBackgroundColor(0x20FFFFFF);
+        addRow(divider, 1, 0, Ui.dp(18), 0, Ui.dp(18));
+
+        // 字段标签（灰小字）+ 输入框，垂直流式
+        label1 = makeLabel(a);
+        addRow(label1, Ui.dp(18), Ui.dp(10), Ui.dp(18), 0, Ui.dp(18));
         bgField1 = fieldBg();
         field1 = makeField(a, bgField1);
-        LayoutParams f1 = new LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(46));
-        f1.topMargin = Ui.dp(50); f1.leftMargin = Ui.dp(20); f1.rightMargin = Ui.dp(20);
-        panel.addView(field1, f1);
+        addRow(field1, Ui.dp(40), Ui.dp(3), Ui.dp(18), 0, Ui.dp(18));
 
+        label2 = makeLabel(a);
+        addRow(label2, Ui.dp(18), Ui.dp(10), Ui.dp(18), 0, Ui.dp(18));
         bgField2 = fieldBg();
         field2 = makeField(a, bgField2);
-        LayoutParams f2 = new LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(46));
-        f2.topMargin = Ui.dp(104); f2.leftMargin = Ui.dp(20); f2.rightMargin = Ui.dp(20);
-        panel.addView(field2, f2);
+        addRow(field2, Ui.dp(40), Ui.dp(3), Ui.dp(18), 0, Ui.dp(18));
 
         errView = new TextView(a);
         errView.setTextColor(0xFFFF8A70);
-        errView.setTextSize(11f);
-        errView.setPadding(Ui.dp(20), Ui.dp(4), Ui.dp(20), Ui.dp(2));
-        LayoutParams ep = new LayoutParams(LayoutParams.MATCH_PARENT, Ui.dp(24));
-        ep.topMargin = Ui.dp(154);
-        panel.addView(errView, ep);
+        errView.setTextSize(10.5f);
+        errView.setPadding(0, Ui.dp(2), 0, Ui.dp(2));
+        addRow(errView, Ui.dp(18), Ui.dp(4), Ui.dp(18), 0, Ui.dp(18));
 
+        // V10.31：底部主按钮缩小并居中，不再左右满铺。
         bgOk = buttonBg(false);
-        ok = new Button(a);
-        ok.setText("确定");
+        ok = new TextView(a);
+        ok.setText("保存");
         ok.setTextColor(Color.WHITE);
         ok.setBackground(bgOk);
-        LayoutParams op = new LayoutParams(Ui.dp(140), Ui.dp(46));
-        op.topMargin = Ui.dp(186); op.leftMargin = Ui.dp(20);
-        panel.addView(ok, op);
+        ok.setGravity(Gravity.CENTER);
+        ok.setTextSize(14f);
+        ok.setClickable(true);
+        addCenteredRow(ok, Ui.dp(150), Ui.dp(40), Ui.dp(10), Ui.dp(16));
         ok.setOnClickListener(new OnClickListener() { public void onClick(View v) { done(); } });
-
-        bgCancel = buttonBg(false);
-        cancel = new Button(a);
-        cancel.setText("取消");
-        cancel.setTextColor(Color.WHITE);
-        cancel.setBackground(bgCancel);
-        LayoutParams cp = new LayoutParams(Ui.dp(140), Ui.dp(46));
-        cp.topMargin = Ui.dp(186); cp.rightMargin = Ui.dp(20);
-        cp.gravity = Gravity.RIGHT;
-        panel.addView(cancel, cp);
-        cancel.setOnClickListener(new OnClickListener() { public void onClick(View v) { close(); } });
 
         field1.setOnEditorActionListener(actionListener);
         field2.setOnEditorActionListener(actionListener);
         applyFocus();
     }
 
+    /** 以 LinearLayout 规则添加一行（上/左/下/右 margin 单位 dp）。 */
+    private void addRow(View v, int hPx, float mt, float ml, float mb, float mr) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, hPx);
+        p.topMargin = Ui.dp(mt); p.bottomMargin = Ui.dp(mb);
+        p.leftMargin = Ui.dp(ml); p.rightMargin = Ui.dp(mr);
+        ((LinearLayout) panel).addView(v, p);
+    }
+
+    /** V10.31：固定宽度、水平居中的行（用于底部主按钮）。 */
+    private void addCenteredRow(View v, int wPx, int hPx, float mt, float mb) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(wPx, hPx);
+        p.gravity = Gravity.CENTER_HORIZONTAL;
+        p.topMargin = Ui.dp(mt); p.bottomMargin = Ui.dp(mb);
+        ((LinearLayout) panel).addView(v, p);
+    }
+
+    private TextView makeLabel(Context c) {
+        TextView t = new TextView(c);
+        t.setTextColor(0xFF8E8E93);
+        t.setTextSize(11f);
+        t.setPadding(Ui.dp(2), 0, 0, 0);
+        return t;
+    }
+
     private GradientDrawable fieldBg() {
         GradientDrawable d = new GradientDrawable();
-        d.setCornerRadius(Ui.dpf(6));
+        d.setCornerRadius(Ui.dpf(8));
         d.setColor(0xFF2C2C2E);
         d.setStroke(0, 0);
         return d;
@@ -115,7 +157,7 @@ final class InputScreen extends FrameLayout {
 
     private GradientDrawable buttonBg(boolean on) {
         GradientDrawable d = new GradientDrawable();
-        d.setCornerRadius(Ui.dpf(6));
+        d.setCornerRadius(Ui.dpf(10));
         d.setColor(on ? Ui.ACCENT : 0xFF3A3A3C);
         return d;
     }
@@ -123,11 +165,11 @@ final class InputScreen extends FrameLayout {
     private EditText makeField(Context c, GradientDrawable bg) {
         EditText e = new EditText(c);
         e.setTextColor(Color.WHITE);
-        e.setHintTextColor(0xFF8E8E93);
+        e.setHintTextColor(0xFF6E6E73);
         e.setSingleLine(true);
-        e.setTextSize(15f);
+        e.setTextSize(14f);
         e.setBackground(bg);
-        e.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(12), Ui.dp(8));
+        e.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(10), Ui.dp(4));
         e.setInputType(InputType.TYPE_CLASS_TEXT);
         return e;
     }
@@ -137,7 +179,9 @@ final class InputScreen extends FrameLayout {
         public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
             if (actionId == EditorInfo.IME_ACTION_DONE
                     || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
-                done(); return true;
+                if (v == field1 && pairMode) { focus = 1; applyFocus(); }
+                else done();
+                return true;
             }
             return false;
         }
@@ -149,9 +193,15 @@ final class InputScreen extends FrameLayout {
         cb = callback; cb2 = null;
         setupCommon(t, validateType);
         titleView.setText(t == null ? "" : t);
+        label1.setText(t == null ? "请输入" : t);
+        label1.setVisibility(View.VISIBLE);
+        label2.setVisibility(View.GONE);
+        field1.setVisibility(View.VISIBLE);
+        field2.setVisibility(View.GONE);
+        field1.setHint(hintFor(validateType));
         field1.setText(initial == null ? "" : initial);
         field1.setSelection(field1.length());
-        field2.setVisibility(View.GONE);
+        ok.setText("确定");
         urlField = "url".equals(validateType);
         nameRequired = !"ua".equals(validateType) && !"key".equals(validateType)
                 && !"text".equals(validateType);
@@ -160,23 +210,35 @@ final class InputScreen extends FrameLayout {
         showAndIme();
     }
 
-    /** 双字段模式：名称 + URL，同一弹窗。 */
+    /** 双字段模式：名称 + URL，同一页面（UHF 表单）。 */
     void openPair(String t, String nInit, String uInit, Cb2 callback) {
         pairMode = true;
         cb2 = callback; cb = null;
         setupCommon(t, "pair");
         titleView.setText(t == null ? "" : t);
-        field1.setHint("名称");
-        field1.setText(nInit == null ? "" : nInit);
+        label1.setText("名称");
+        label2.setText("URL 地址");
+        label1.setVisibility(View.VISIBLE);
+        label2.setVisibility(View.VISIBLE);
+        field1.setVisibility(View.VISIBLE);
         field2.setVisibility(View.VISIBLE);
-        field2.setHint("URL（http:// 或 https://）");
+        field1.setHint("例如：我的节目源");
+        field2.setHint("i.e. https://example.com/epg.xml");
+        field1.setText(nInit == null ? "" : nInit);
         field2.setText(uInit == null ? "https://" : uInit);
         field1.setSelection(field1.length());
+        ok.setText("保存");
         urlField = true;
         nameRequired = true;
         focus = 0;
         applyFocus();
         showAndIme();
+    }
+
+    private static String hintFor(String type) {
+        if ("url".equals(type)) return "i.e. https://example.com/list.m3u8";
+        if ("ua".equals(type)) return "i.e. Mozilla/5.0 ...";
+        return "请输入";
     }
 
     private void setupCommon(String t, String validateType) {
@@ -189,7 +251,7 @@ final class InputScreen extends FrameLayout {
     private void showAndIme() {
         field1.postDelayed(new Runnable() {
             public void run() {
-                field1.requestFocus();
+                if (focus == 0) field1.requestFocus();
                 InputMethodManager im = (InputMethodManager) getContext()
                         .getSystemService(Context.INPUT_METHOD_SERVICE);
                 if (im != null) im.showSoftInput(field1, InputMethodManager.SHOW_IMPLICIT);
@@ -197,21 +259,29 @@ final class InputScreen extends FrameLayout {
         }, 120L);
     }
 
+    private int fieldCount() { return pairMode ? 2 : 1; }
+
     private void applyFocus() {
-        int max = pairMode ? 3 : 2;
+        int max = fieldCount();   // ==字段数为按钮
         if (focus < 0) focus = 0;
         if (focus > max) focus = max;
         setFieldFocus(bgField1, focus == 0);
         setFieldFocus(bgField2, pairMode && focus == 1);
-        bgOk.setColor(focus == (pairMode ? 2 : 1) ? Ui.ACCENT : 0xFF3A3A3C);
-        ok.setTextColor(focus == (pairMode ? 2 : 1) ? 0xFF0A0A0B : Color.WHITE);
-        bgCancel.setColor(focus == (pairMode ? 3 : 2) ? 0xFFFFFFFF : 0xFF3A3A3C);
-        cancel.setTextColor(focus == (pairMode ? 3 : 2) ? 0xFF0A0A0B : Color.WHITE);
+        boolean onBtn = focus == max;
+        bgOk.setColor(onBtn ? Ui.ACCENT : 0xFF3A3A3C);
+        ok.setTextColor(onBtn ? 0xFF0A0A0B : Color.WHITE);
+        if (onBtn) hideIme();
     }
 
     private void setFieldFocus(GradientDrawable d, boolean on) {
         d.setColor(on ? 0xFF3A3A3C : 0xFF2C2C2E);
         d.setStroke(on ? Ui.dp(2) : 0, on ? Ui.ACCENT : 0);
+    }
+
+    private void hideIme() {
+        InputMethodManager im = (InputMethodManager) getContext()
+                .getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (im != null) im.hideSoftInputFromWindow(field1.getWindowToken(), 0);
     }
 
     /** 校验：返回 null 表示通过，否则返回错误文案。 */
@@ -242,9 +312,7 @@ final class InputScreen extends FrameLayout {
     }
 
     void close() {
-        InputMethodManager im = (InputMethodManager) getContext()
-                .getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (im != null) im.hideSoftInputFromWindow(field1.getWindowToken(), 0);
+        hideIme();
         setVisibility(View.GONE);
         cb = null; cb2 = null;
     }
@@ -265,8 +333,13 @@ final class InputScreen extends FrameLayout {
         else if (saved != null) saved.onDone(a);
     }
 
+    /**
+     * 遥控器按键：UP/DOWN 在字段与按钮间移动焦点；LEFT/RIGHT 在字段内交给输入法移动光标；
+     * 在按钮上 LEFT/RIGHT 无操作。CENTER 在字段时下移到按钮，在按钮时提交。
+     * 返回 true 表示已消费（Activity 不再交给输入法）。
+     */
     boolean handleKey(int keyCode, KeyEvent e) {
-        int max = pairMode ? 3 : 2;
+        int max = fieldCount();
         switch (keyCode) {
             case KeyEvent.KEYCODE_BACK:
                 Cb saved = cb; Cb2 saved2 = cb2;
@@ -279,19 +352,18 @@ final class InputScreen extends FrameLayout {
             case KeyEvent.KEYCODE_DPAD_DOWN:
                 focus = Math.min(max, focus + 1); applyFocus(); return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                focus = (focus == max) ? max - 1 : 0; applyFocus(); return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                focus = (focus < max) ? focus + 1 : max; applyFocus(); return true;
+                // 焦点在主按钮时消费；在输入框时交给输入法移动光标
+                if (focus == max) return true;
+                return false;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                if (focus <= (pairMode ? 1 : 0)) {
-                    // 焦点在输入框：移到确定，避免与输入法确认冲突
-                    focus = pairMode ? 2 : 1; applyFocus();
-                } else if (focus == (pairMode ? 2 : 1)) done();
-                else close();
+                if (focus < max) { focus++; applyFocus(); }
+                else done();
                 return true;
+            default:
+                return false;
         }
-        return false;
     }
 }

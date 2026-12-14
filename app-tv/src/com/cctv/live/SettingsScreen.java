@@ -16,15 +16,19 @@ final class SettingsScreen extends Screen {
     private static final int HEADER = 0, ROW = 1, TOGGLE = 2, VALUE = 3, ACTION = 4;
 
     private static final int M_MAIN = 0, M_EPG = 1, M_PL = 2, M_PL_EDIT = 3,
-            M_UA = 4, M_KEYS = 5, M_ADV = 6;
+            M_UA = 4, M_KEYS = 5, M_ADV = 6, M_SRC_DETAIL = 7;
     private int mode = M_MAIN;
 
     private static final class Item {
         int kind, action;
+        int icon;                       // V10.29：UHF 风格左侧语义图标
         String title, desc, value;
         float y;
         boolean focusable;
     }
+
+    // V10.29：UHF 分组卡片布局常量
+    private static final float ROW_H = 42f, HEAD_H = 26f, CARD_GAP = 12f;
 
     private static final int A_PREVIEW = 1, A_COLOR = 2, A_QUALITY = 3, A_REFRESH = 4,
             A_RECONNECT = 5, A_SOFT = 6, A_EPG_MANAGE = 7, A_PL_MANAGE = 8,
@@ -39,6 +43,11 @@ final class SettingsScreen extends Screen {
 
     private int sel = 0;
     private int editingIndex = 0;
+    /** V10.29：源详情页状态。 */
+    private boolean detailEpg = false;   // true=EPG 源详情，false=播放列表详情
+    private int detailIndex = 0;
+    /** V10.31：本帧实际面板底边；内容少时按内容收缩，主列表仍铺满。 */
+    private float panelBottom = 0f;
 
     private final Paint pDim = Ui.fill(0x9E000000);
     private final Paint pPanel = Ui.fill(0xF0171719);
@@ -50,10 +59,14 @@ final class SettingsScreen extends Screen {
     private final Paint pKnob = Ui.fill(0xFFFFFFFF);
     private final Paint pChevron = Ui.stroke(0xFF8E8E93, Ui.dpf(1.4f));
     private final Paint pAccent = Ui.fill(Ui.ACCENT);
+    // V10.29：UHF 分组卡片语言
+    private final Paint pCard = Ui.fill(0xFF2C2C2E);      // 分组卡片底（深灰）
+    private final Paint pSep = Ui.fill(0x14FFFFFF);       // 行间细分割线
+    private final Paint pFocusRing = Ui.stroke(Ui.ACCENT, Ui.dpf(2f)); // V10.31：当前值焦点框
 
     private final Paint tH1 = Ui.text(28f, Ui.ACCENT, true);   // V10.28：主标题统一橙色 28sp
     private final Paint tH2 = Ui.text(19f, Ui.ACCENT, true);   // 二级标题同主题橙
-    private final Paint tSec = Ui.text(10f, Ui.ACCENT, true);
+    private final Paint tSec = Ui.text(10f, Ui.TEXT3, false);   // V10.29：分组小标题用灰色（UHF）
     private final Paint tRow = Ui.text(12.5f, Ui.TEXT, false);
     private final Paint tRowF = Ui.text(12.5f, 0xFF0A0A0B, true);
     private final Paint tDesc = Ui.text(9f, Ui.TEXT3, false);
@@ -66,6 +79,7 @@ final class SettingsScreen extends Screen {
     SettingsScreen(MainActivity a) { super(a); }
 
     void onEnterScreen() {
+        act.hideUaInline();
         mode = M_MAIN;
         build();
         focusIdx = 0;
@@ -77,35 +91,36 @@ final class SettingsScreen extends Screen {
         items.clear(); focusables.clear();
 
         head("界面");
-        row("焦点预热", "焦点停留即预取线路，默认开启", TOGGLE, A_PREVIEW);
-        row("彩色元素", "关闭后统一灰度", TOGGLE, A_COLOR);
-        row("按键音", "使用系统按键音，默认开启", TOGGLE, A_KEYSOUND);
+        row("焦点预热", "焦点停留即预取线路，默认开启", TOGGLE, A_PREVIEW).icon = Icons.BULB;
+        row("彩色元素", "关闭后统一灰度", TOGGLE, A_COLOR).icon = Icons.PALETTE;
+        row("按键音", "遥控器导航反馈音", TOGGLE, A_KEYSOUND).icon = Icons.SOUND;
 
         head("电视指南");
         row("管理电视指南", "生效 / 编辑 / 删除 / 添加 EPG 源", VALUE, A_EPG_MANAGE)
-                .value = Sources.currentEpg().name;
-        row("立即刷新节目单", "清缓存并重新拉取", ACTION, A_REFRESH);
+                .icon = Icons.EPG;
+        row("立即刷新节目单", "清缓存并重新拉取", ACTION, A_REFRESH).icon = Icons.REFRESH;
 
         head("播放列表");
         row("管理播放列表", "自定义 m3u；生效后仅显示列表内频道", VALUE, A_PL_MANAGE)
-                .value = Sources.currentPlaylist().name;
-        row("全局 User Agent", "播放列表未定义时使用", VALUE, A_UA).value = "已设置";
+                .icon = Icons.LIST;
+        row("全局 User Agent", "播放列表未定义时使用", VALUE, A_UA).icon = Icons.USER;
 
         head("播放");
-        row("清晰度", "切换后重新拉流", VALUE, A_QUALITY);
+        row("清晰度", "切换后重新拉流", VALUE, A_QUALITY).icon = Icons.QUALITY;
         row("播放线路", "自定义列表不参与 BK/H5E", VALUE, A_LINE)
-                .value = new String[]{"BK 优先·兜底", "仅官网"}[Prefs.lineMode()];
-        row("软解内核", "IJK 软解，重启生效", TOGGLE, A_SOFT);
-        row("重新连接", "强制重建当前推流", ACTION, A_RECONNECT);
+                .icon = Icons.SIGNAL;
+        row("软解内核", "IJK 软解，重启生效", TOGGLE, A_SOFT).icon = Icons.CHIP;
+        row("重新连接", "强制重建当前推流", ACTION, A_RECONNECT).icon = Icons.LINK;
 
         head("高级");
-        row("TMDB / 代理", "占位配置：API Key、TMDB 代理、raw 代理", VALUE, A_ADV).value = "配置";
-        row("调试信息", "关闭后 HUD 不显示运行过程信息", TOGGLE, A_DEBUG);
-        row("清除缓存", "EPG / 播放列表 / 台标缓存", ACTION, A_CLEAR);
+        row("TMDB / 代理", "占位配置：API Key、TMDB 代理、raw 代理", VALUE, A_ADV)
+                .icon = Icons.KEY;
+        row("调试信息", "关闭后 HUD 不显示运行过程信息", TOGGLE, A_DEBUG).icon = Icons.BULB;
+        row("清除缓存", "EPG / 播放列表 / 台标缓存", ACTION, A_CLEAR).icon = Icons.STORAGE;
 
         head("帮助与关于");
-        row("按键功能说明", "遥控器 / 触摸操作一览", ACTION, A_KEYS);
-        row("版本信息", "CCTV Live 版本号与构建信息", VALUE, A_VERSION).value = appVersion();
+        row("按键功能说明", "遥控器 / 触摸操作一览", ACTION, A_KEYS).icon = Icons.HELP;
+        row("版本信息", "CCTV Live 版本号与构建信息", VALUE, A_VERSION).icon = Icons.TAG;
     }
 
     private String appVersion() {
@@ -131,76 +146,181 @@ final class SettingsScreen extends Screen {
     private float listTop() { return panelTop() + Ui.dpf(54); }
 
     private void layout() {
-        float y = listTop();
+        float y = listTop() + Ui.dpf(4);
         for (int i = 0; i < items.size(); i++) {
             Item it = items.get(i);
-            if (it.kind == HEADER) { y += Ui.dpf(2); it.y = y; y += Ui.dpf(16); }
-            else { it.y = y; y += Ui.dpf(34) + Ui.dpf(3); }
+            if (it.kind == HEADER) { it.y = y; y += Ui.dpf(HEAD_H); }
+            else { it.y = y; y += Ui.dpf(ROW_H); }
         }
     }
 
-    private float panelTop() { return getHeight() * 0.30f; }   // V10.28：与电视指南/直播频道浮层顶部对齐
+    /** 最大面板区域的顶部：主列表/指南/频道统一基准。 */
+    private float basePanelTop() { return getHeight() * 0.30f; }
+
+    /** V10.31：面板水平真正居中，左右边距相等。 */
+    private float panelX() { return Ui.panelX(getWidth()); }
+    private float panelW() { return Ui.panelW(getWidth()); }
+
+    /** V10.31：内容区相对面板左右各内缩 18dp。 */
+    private float cx() { return panelX() + Ui.dpf(18); }
+    private float cw() { return panelW() - Ui.dpf(36); }
+
+    /** V10.31：按内容计算面板高度；主列表/按键说明占满最大高度。 */
+    private float contentHeightForMode() {
+        float maxH = getHeight() - basePanelTop();
+        if (mode == M_MAIN || mode == M_KEYS) return maxH;
+        int rows;
+        switch (mode) {
+            case M_EPG:
+            case M_PL:
+                rows = sourceCount(mode == M_EPG) + 1; // 源行 + 添加行
+                break;
+            case M_SRC_DETAIL:
+                rows = detailActionCount();
+                break;
+            case M_PL_EDIT:
+                rows = 5;
+                break;
+            case M_UA:
+                rows = 3; // 当前值卡片约 84dp + 按钮行 40dp
+                break;
+            case M_ADV:
+                rows = 3;
+                break;
+            default:
+                rows = 1;
+                break;
+        }
+        float needed = 58f + 18f + rows * 48f + 18f; // 标题栏 + 分组标题 + 行 + 底部留白
+        return Math.min(maxH, Ui.dpf(needed));
+    }
+
+    /**
+     * V10.31：内容少的二级页不只缩短高度，还在最大面板区域内垂直下移，
+     * 避免窗口悬空过高、底部留下大片空白；主列表仍从基准顶部铺到底部。
+     */
+    private float panelTop() {
+        float base = basePanelTop();
+        float maxH = getHeight() - base;
+        float ch = contentHeightForMode();
+        if (ch >= maxH) return base;
+        // V10.31：下移到底，但保留 24dp 底部内边距，避免贴死屏幕边缘。
+        return Math.max(base, getHeight() - ch - Ui.dpf(24));
+    }
+
+    private float panelBottomForMode() {
+        return Math.min(getHeight(), panelTop() + contentHeightForMode());
+    }
+
+    /**
+     * V10.29：UHF 式标题栏——左侧橙色返回箭头 + 居中标题 + 下方细分割线。
+     * 返回内容区起始 y。
+     */
+    private float titleBar(Canvas c, String title, Paint tp) {
+        float x0 = cx(), w = cw(), top = panelTop();
+        // 返回箭头（橙色）
+        Icons.draw(c, Icons.BACK, x0 + Ui.dpf(11), top + Ui.dpf(24),
+                Ui.dpf(15), Ui.ACCENT, 2.2f);
+        // 居中标题
+        float tw = tp.measureText(title);
+        c.drawText(title, x0 + (w - tw) / 2f, top + Ui.dpf(30), tp);
+        float lineY = top + Ui.dpf(44);
+        c.drawRect(x0, lineY, x0 + w, lineY + Ui.dpf(0.7f), pSep);
+        return top + Ui.dpf(58);
+    }
 
     @Override
     protected void onDraw(Canvas c) {
         float W = getWidth(), H = getHeight();
         c.drawRect(0, 0, W, H, pDim);
-        float px = Ui.contentX() - Ui.dpf(6), pw = Math.min(Ui.dpf(820), W - px - Ui.dpf(20));
-        Ui.rr(c, px, panelTop(), px + pw, H, Ui.dpf(16), pPanel);
-        Ui.rr(c, px, panelTop(), px + pw, H, Ui.dpf(16), pStroke);
-        c.drawRect(px, H - Ui.dpf(16), px + pw, H, pPanel);
+        float px = panelX(), pw = panelW();
+        panelBottom = panelBottomForMode();
+        Ui.rr(c, px, panelTop(), px + pw, panelBottom, Ui.dpf(16), pPanel);
+        Ui.rr(c, px, panelTop(), px + pw, panelBottom, Ui.dpf(16), pStroke);
+        c.drawRect(px, panelBottom - Ui.dpf(16), px + pw, panelBottom, pPanel);
 
         if (mode == M_EPG) { drawSources(c, true); return; }
         if (mode == M_PL) { drawSources(c, false); return; }
+        if (mode == M_SRC_DETAIL) { drawSourceDetail(c); return; }
         if (mode == M_PL_EDIT) { drawPlEdit(c); return; }
-        if (mode == M_UA) { drawTextPage(c, "全局 User Agent", Sources.globalUa(), true); return; }
+        if (mode == M_UA) { drawUaPage(c); return; }
         if (mode == M_KEYS) { drawKeys(c); return; }
         if (mode == M_ADV) { drawAdv(c); return; }
 
         layout();
-        float x0 = px + Ui.dpf(18);
-        float w = pw - Ui.dpf(36);
-        Ui.drawTextTop(c, "设置", x0, panelTop() + Ui.dpf(10), tH1);
+        float x0 = cx(), w = cw();
+        float contentTop = titleBar(c, "设置", tH1);
 
         int focusedItem = -1;
         if (focusIdx >= 0 && focusIdx < focusables.size()) focusedItem = focusables.get(focusIdx);
 
+        // V10.29：UHF 分组卡片——先画每组深灰卡片底与行间细分割线，再画行内容。
+        float cardTop = -1f, cardBot = -1f;
         for (int i = 0; i < items.size(); i++) {
             Item it = items.get(i);
             float y = it.y - scroll;
-            if (y < listTop() || y > H - Ui.dpf(10)) continue;
-            if (it.kind == HEADER) { c.drawText(it.title, x0, y + Ui.dpf(12), tSec); continue; }
+            if (y > H || y + Ui.dpf(ROW_H) < contentTop) continue;
+            if (it.kind == HEADER) {
+                if (cardTop >= 0) Ui.rr(c, x0, cardTop, x0 + w, cardBot, Ui.dpf(10), pCard);
+                cardTop = y + Ui.dpf(HEAD_H) - Ui.dpf(6);
+                cardBot = -1f;
+                c.drawText(it.title, x0 + Ui.dpf(2), y + Ui.dpf(14), tSec);
+                continue;
+            }
+            if (cardTop < 0) cardTop = y;
+            cardBot = y + Ui.dpf(ROW_H);
+        }
+        if (cardTop >= 0 && cardBot >= 0) Ui.rr(c, x0, cardTop, x0 + w, cardBot, Ui.dpf(10), pCard);
+
+        for (int i = 0; i < items.size(); i++) {
+            Item it = items.get(i);
+            float y = it.y - scroll;
+            if (y < contentTop - Ui.dpf(HEAD_H) || y > H - Ui.dpf(8)) continue;
+            if (it.kind == HEADER) continue;
 
             boolean f = hasFocus() && i == focusedItem;
-            Ui.rr(c, x0, y, x0 + w, y + Ui.dpf(34), Ui.dpf(7), f ? pRowF : pRow);
-            float tx = x0 + Ui.dpf(12);
+            float rh = Ui.dpf(ROW_H);
+            if (f) Ui.rr(c, x0, y, x0 + w, y + rh, Ui.dpf(10), pRowF);
+            // V10.31：分割线画在焦点底之上，焦点行也能看到相邻行分界（UHF）
+            boolean firstOfGroup = (i == 0 || items.get(i - 1).kind == HEADER);
+            if (!firstOfGroup)
+                c.drawRect(x0 + Ui.dpf(12), y, x0 + w - Ui.dpf(12), y + Ui.dpf(0.6f), pSep);
+
+            // V10.30：图标与文字块以同一行中心 cy 垂直居中对齐
+            float cy = y + rh / 2f;
+            if (it.icon != 0)
+                Icons.draw(c, it.icon, x0 + Ui.dpf(22), cy, Ui.dpf(15),
+                        f ? 0xFF0A0A0B : Ui.TEXT2, 1.7f);
+
+            float tx = x0 + Ui.dpf(42);
             boolean hasDesc = it.desc != null && it.desc.length() > 0;
             Paint tp = f ? tRowF : tRow, dp = f ? tDescF : tDesc;
             if (hasDesc) {
-                c.drawText(it.title, tx, y + Ui.dpf(14), tp);
-                c.drawText(Ui.cut(it.desc, dp, w - Ui.dpf(180)), tx, y + Ui.dpf(26), dp);
-            } else Ui.textLeft(c, it.title, tx, y + Ui.dpf(17), tp);
+                // 标题与描述两行的视觉中心对齐图标 cy
+                c.drawText(it.title, tx, cy - Ui.dpf(2), tp);
+                c.drawText(Ui.cut(it.desc, dp, w - Ui.dpf(190)), tx, cy + Ui.dpf(11), dp);
+            } else Ui.textLeft(c, it.title, tx, cy, tp);
 
-            float rx = x0 + w - Ui.dpf(12);
+            float rx = x0 + w - Ui.dpf(14);
             if (it.kind == TOGGLE) {
                 boolean on = toggleOn(it.action);
-                float tw = Ui.dpf(28), th = Ui.dpf(16);
-                float ty = y + (Ui.dpf(34) - th) / 2f;
+                float tw = Ui.dpf(30), th = Ui.dpf(17);
+                float ty = y + (rh - th) / 2f;
                 Ui.rr(c, rx - tw, ty, rx, ty + th, th / 2f, on ? pTrackOn : pTrack);
                 float kr = th / 2f - Ui.dpf(1.5f);
                 float kx = on ? rx - th / 2f : rx - tw + th / 2f;
                 c.drawCircle(kx, ty + th / 2f, kr, pKnob);
             } else if (it.kind == VALUE) {
-                String v = valueOf(it);
+                String v = Ui.cut(valueOf(it), f ? tValF : tVal, Ui.dpf(210));
                 Paint vp = f ? tValF : tVal;
                 float vw = vp.measureText(v);
-                c.drawText(Ui.cut(v, vp, Ui.dpf(210)), rx - vw - Ui.dpf(10), y + Ui.dpf(21), vp);
-                Icons.draw(c, Icons.CHEVRON, rx - Ui.dpf(3), y + Ui.dpf(17), Ui.dpf(9),
-                        f ? 0xFF8E8E93 : 0xFF6E6E73, 1.4f);
+                // V10.31：右侧值文字按字体度量居中，与箭头共用行中心 cy。
+                Ui.textLeft(c, v, rx - vw - Ui.dpf(14), y + rh / 2f, vp);
+                Icons.draw(c, Icons.CHEVRON, rx - Ui.dpf(2), y + rh / 2f, Ui.dpf(9),
+                        f ? 0xFF3A3A3E : 0xFF6E6E73, 1.4f);
             }
             // ACTION 项没有二级菜单，不画 >
         }
-        // V10.28：版本信息已从水印改为「帮助与关于 - 版本信息」行，此处不再绘制水印。
     }
 
     private boolean toggleOn(int a) {
@@ -229,32 +349,91 @@ final class SettingsScreen extends Screen {
 
     /* ==================== EPG / 播放列表管理 ==================== */
 
+    /** V10.29：管理页改为 UHF 单选生效态；点任一源进入详情页操作集。 */
     private void drawSources(Canvas c, boolean epg) {
-        float W = getWidth(), H = getHeight();
-        float x0 = Ui.contentX(), w = Math.min(Ui.dpf(820), W - x0 - Ui.dpf(20));
-        Ui.drawTextTop(c, epg ? "管理电视指南" : "管理播放列表", x0, panelTop() + Ui.dpf(10), tH2);
+        float H = getHeight();
+        float x0 = cx(), w = cw();
+        float y = titleBar(c, epg ? "管理电视指南" : "管理播放列表", tH2);
         int n = sourceCount(epg);
-        float y = panelTop() + Ui.dpf(52);
+
+        // 分组卡片：我的 EPG 源 / 我的播放列表
+        c.drawText(epg ? "我的 EPG 源" : "我的播放列表", x0 + Ui.dpf(2), y + Ui.dpf(12), tSec);
+        float cardTop = y + Ui.dpf(18);
+        float rowH = Ui.dpf(50);
+        float cardBot = cardTop + n * rowH;
+        Ui.rr(c, x0, cardTop, x0 + w, cardBot, Ui.dpf(10), pCard);
+
         for (int i = 0; i < n; i++) {
-            String name = sourceName(epg, i), url = sourceUrl(epg, i);
+            float ry = cardTop + i * rowH;
             boolean f = hasFocus() && sel == i;
-            Ui.rr(c, x0, y, x0 + w, y + Ui.dpf(50), Ui.dpf(8), f ? pRowF : pRow);
+            if (f) Ui.rr(c, x0, ry, x0 + w, ry + rowH, Ui.dpf(10), pRowF);
+            if (i > 0)
+                c.drawRect(x0 + Ui.dpf(12), ry, x0 + w - Ui.dpf(12), ry + Ui.dpf(0.6f), pSep);
+
             Paint tp = f ? tRowF : tRow, dp = f ? tDescF : tDesc;
-            c.drawText(name, x0 + Ui.dpf(14), y + Ui.dpf(20), tp);
-            c.drawText(Ui.cut(url, dp, w - Ui.dpf(170)), x0 + Ui.dpf(14), y + Ui.dpf(38), dp);
+            float cy = ry + rowH / 2f;
+            Icons.draw(c, epg ? Icons.EPG : Icons.LIST, x0 + Ui.dpf(22), cy,
+                    Ui.dpf(15), f ? 0xFF0A0A0B : Ui.TEXT2, 1.7f);
+            float tx = x0 + Ui.dpf(44);
+            c.drawText(sourceName(epg, i), tx, cy - Ui.dpf(2), tp);
+            c.drawText(Ui.cut(sourceUrl(epg, i), dp, w - Ui.dpf(200)), tx, cy + Ui.dpf(11), dp);
+
+            // 右侧单选生效态：生效=橙色实心圆点，其它=空心
+            float rr = x0 + w - Ui.dpf(24);
             if (isActive(epg, i)) {
-                Ui.rr(c, x0 + w - Ui.dpf(72), y + Ui.dpf(12), x0 + w - Ui.dpf(12), y + Ui.dpf(30),
-                        Ui.dpf(9), pAccent);
-                Ui.textCenter(c, "生效", x0 + w - Ui.dpf(42), y + Ui.dpf(21),
-                        Ui.text(9.5f, 0xFF0A0A0B, true));
+                c.drawCircle(rr, ry + rowH / 2f, Ui.dpf(8), f ? pTrack : pAccent);
+                c.drawCircle(rr, ry + rowH / 2f, Ui.dpf(8), Ui.stroke(0xFFFFFFFF, Ui.dpf(1.6f)));
+                c.drawCircle(rr, ry + rowH / 2f, Ui.dpf(3.4f), f ? pAccent : Ui.fill(0xFF0A0A0B));
+            } else {
+                c.drawCircle(rr, ry + rowH / 2f, Ui.dpf(8), Ui.stroke(f ? 0xFF3A3A3E : 0xFF6E6E73, Ui.dpf(1.6f)));
             }
-            y += Ui.dpf(56);
         }
+
+        // 添加按钮（独立卡片行）
+        float addY = cardBot + Ui.dpf(12);
         boolean addF = hasFocus() && sel == n;
-        Ui.rr(c, x0, y, x0 + w, y + Ui.dpf(42), Ui.dpf(8), addF ? pRowF : pRow);
-        Ui.textCenter(c, "+ 添加" + (epg ? "电视指南" : "播放列表"), x0 + w / 2f, y + Ui.dpf(21),
+        Ui.rr(c, x0, addY, x0 + w, addY + Ui.dpf(46), Ui.dpf(10), addF ? pRowF : pCard);
+        Icons.draw(c, Icons.PLUS, x0 + Ui.dpf(22), addY + Ui.dpf(23), Ui.dpf(15),
+                addF ? 0xFF0A0A0B : Ui.ACCENT, 2f);
+        Ui.textLeft(c, "+ 添加" + (epg ? " EPG 源" : " 播放列表"), x0 + Ui.dpf(44), addY + Ui.dpf(23),
                 addF ? tRowF : tRow);
-        // V10.28：不再显示按键操作说明。
+    }
+
+    /** V10.29：源详情页——UHF 式操作列表（生效/编辑/刷新或管理/删除）。 */
+    private void drawSourceDetail(Canvas c) {
+        float x0 = cx(), w = cw();
+        String name = sourceName(detailEpg, detailIndex);
+        float y = titleBar(c, name, tH2);
+
+        // V10.31：官方源不展示“删除”操作，避免误导用户。
+        int n = detailActionCount();
+        int[] icons = new int[n];
+        String[] labels = new String[n];
+        icons[0] = Icons.CHECKCIRCLE;
+        labels[0] = detailEpg ? "生效" : "生效 / 重载";
+        icons[1] = Icons.DOC;
+        labels[1] = "编辑详细信息";
+        icons[2] = detailEpg ? Icons.REFRESH : Icons.EPG;
+        labels[2] = detailEpg ? "重新拉取节目单" : "管理 EPG";
+        if (n > 3) { icons[3] = Icons.TRASH; labels[3] = "删除"; }
+
+        c.drawText("设置", x0 + Ui.dpf(2), y + Ui.dpf(12), tSec);
+        float cardTop = y + Ui.dpf(18);
+        float rowH = Ui.dpf(48);
+        Ui.rr(c, x0, cardTop, x0 + w, cardTop + labels.length * rowH, Ui.dpf(10), pCard);
+        for (int i = 0; i < labels.length; i++) {
+            float ry = cardTop + i * rowH;
+            boolean f = hasFocus() && sel == i;
+            if (f) Ui.rr(c, x0, ry, x0 + w, ry + rowH, Ui.dpf(10), pRowF);
+            if (i > 0)
+                c.drawRect(x0 + Ui.dpf(12), ry, x0 + w - Ui.dpf(12), ry + Ui.dpf(0.6f), pSep);
+            Icons.draw(c, icons[i], x0 + Ui.dpf(22), ry + rowH / 2f, Ui.dpf(15),
+                    f ? 0xFF0A0A0B : (i == 3 ? 0xFFFF5A4D : Ui.TEXT2), 1.7f);
+            Paint tp = f ? tRowF : tRow;
+            Ui.textLeft(c, labels[i], x0 + Ui.dpf(44), ry + rowH / 2f, tp);
+            Icons.draw(c, Icons.CHEVRON, x0 + w - Ui.dpf(18), ry + rowH / 2f, Ui.dpf(9),
+                    f ? 0xFF3A3A3E : 0xFF6E6E73, 1.4f);
+        }
     }
 
     private int sourceCount(boolean epg) {
@@ -270,70 +449,172 @@ final class SettingsScreen extends Screen {
         return epg ? Sources.epgSel() == i : Sources.plSel() == i;
     }
 
+    /** V10.31：官方电视指南与内置官方频道不可删除；其它内置预设仍允许管理。 */
+    private boolean lockedSource(boolean epg, int i) {
+        if (i < 0) return false;
+        String u = sourceUrl(epg, i);
+        if (!epg) return u != null && u.startsWith("builtin://official");
+        String n = sourceName(epg, i);
+        return (n != null && n.indexOf("官方") >= 0)
+                || (u != null && u.indexOf("api.cntv.cn") >= 0);
+    }
+
+    /** V10.31：详情页操作数量；锁定源不提供“删除”。 */
+    private int detailActionCount() {
+        return lockedSource(detailEpg, detailIndex) ? 3 : 4;
+    }
+
     private void drawPlEdit(Canvas c) {
-        float W = getWidth(), H = getHeight();
-        float x0 = Ui.contentX(), w = Math.min(Ui.dpf(820), W - x0 - Ui.dpf(20));
+        float H = getHeight();
+        float x0 = cx(), w = cw();
         Sources.Playlist p = Sources.playlists().get(editingIndex);
-        Ui.drawTextTop(c, "编辑 · " + p.name, x0, panelTop() + Ui.dpf(10), tH2);
+        float y0 = titleBar(c, "播放列表设置", tH2);
         String[] labels = {"名称", "URL", "User-Agent", "Referer", "自定义 Header"};
         String[] vals = {p.name, p.url, p.ua, p.referer, p.headers};
-        float y = panelTop() + Ui.dpf(48);
+
+        c.drawText("详细信息", x0 + Ui.dpf(2), y0 + Ui.dpf(12), tSec);
+        float cardTop = y0 + Ui.dpf(18), rowH = Ui.dpf(48);
+        Ui.rr(c, x0, cardTop, x0 + w, cardTop + labels.length * rowH, Ui.dpf(10), pCard);
         for (int i = 0; i < labels.length; i++) {
+            float y = cardTop + i * rowH;
             boolean f = hasFocus() && sel == i;
-            Ui.rr(c, x0, y, x0 + w, y + Ui.dpf(48), Ui.dpf(8), f ? pRowF : pRow);
+            if (f) Ui.rr(c, x0, y, x0 + w, y + rowH, Ui.dpf(10), pRowF);
+            if (i > 0) c.drawRect(x0 + Ui.dpf(12), y, x0 + w - Ui.dpf(12), y + Ui.dpf(0.6f), pSep);
             Paint tp = f ? tRowF : tRow, dp = f ? tDescF : tDesc;
             String v = vals[i] == null || vals[i].length() == 0 ? "（未设置）" : vals[i];
-            c.drawText(labels[i], x0 + Ui.dpf(14), y + Ui.dpf(18), tp);
-            c.drawText(Ui.cut(v, dp, w - Ui.dpf(160)), x0 + Ui.dpf(14), y + Ui.dpf(37), dp);
-            y += Ui.dpf(54);
+            c.drawText(labels[i], x0 + Ui.dpf(16), y + Ui.dpf(18), tp);
+            c.drawText(Ui.cut(v, dp, w - Ui.dpf(160)), x0 + Ui.dpf(16), y + Ui.dpf(37), dp);
         }
-        Ui.drawTextTop(c, "Header 格式：Name: Value，多条用 | 分隔", x0, H - Ui.dpf(20), tBody);
+        Ui.drawTextTop(c, "Header 格式：Name: Value，多条用 | 分隔", x0, panelBottom - Ui.dpf(20), tBody);
+    }
+
+    /** V10.31：User Agent 页内输入——当前值即输入框，下方“确定 / 恢复默认”。 */
+    private void drawUaPage(Canvas c) {
+        float x0 = cx(), w = cw();
+        float y0 = titleBar(c, "全局 User Agent", tH2);
+
+        c.drawText("当前值", x0 + Ui.dpf(2), y0 + Ui.dpf(12), tSec);
+        float cardTop = y0 + Ui.dpf(18), cardH = Ui.dpf(84);
+        Ui.rr(c, x0, cardTop, x0 + w, cardTop + cardH, Ui.dpf(10), pCard);
+        // V10.31：输入框获得焦点时显示橙色描边，解决“有焦点无样式”。
+        if (sel == 0) Ui.rr(c, x0, cardTop, x0 + w, cardTop + cardH, Ui.dpf(10), pFocusRing);
+        // 原生 EditText 覆盖在卡片内，负责实际输入；Canvas 只画标签与焦点样式。
+        act.layoutUaInline(x0 + Ui.dpf(16), cardTop + Ui.dpf(8),
+                w - Ui.dpf(32), cardH - Ui.dpf(16));
+
+        float by = cardTop + cardH + Ui.dpf(12);
+        float gap = Ui.dpf(12), bw = (w - gap) / 2f, bh = Ui.dpf(40);
+        String[] labels = {"确定", "恢复默认"};
+        for (int i = 0; i < labels.length; i++) {
+            float bx = x0 + i * (bw + gap);
+            boolean f = sel == i + 1;
+            Ui.rr(c, bx, by, bx + bw, by + bh, Ui.dpf(8), f ? pAccent : pCard);
+            Ui.textCenter(c, labels[i], bx + bw / 2f, by + bh / 2f, f ? tRowF : tRow);
+        }
+    }
+
+    /** V10.31：UA 页内输入的焦点/确认键处理；文本键由 MainActivity 交给 EditText。 */
+    boolean handleUaInlineKey(int keyCode, KeyEvent e) {
+        if (mode != M_UA) return false;
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_BACK:
+                act.hideUaInline();
+                mode = M_MAIN;
+                build();
+                sel = 0;
+                invalidate();
+                return true;
+            case KeyEvent.KEYCODE_DPAD_UP:
+                if (sel > 0) sel--;
+                applyUaInlineFocus();
+                return true;
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                if (sel < 2) sel++;
+                applyUaInlineFocus();
+                return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                // 输入框内交给 EditText 移动光标；按钮间左右切换。
+                if (sel == 0) return false;
+                sel = (sel == 1) ? 2 : 1;
+                applyUaInlineFocus();
+                return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                if (sel == 0) {
+                    // 在当前值上按确定才弹软键盘；平时方向键可直达下方按钮。
+                    act.focusUaInline(true, true);
+                } else if (sel == 1) {
+                    Sources.globalUa(act.uaInlineText());
+                    toast("已保存 User Agent");
+                    invalidate();
+                } else {
+                    Sources.globalUa("");
+                    act.setUaInlineText("");
+                    toast("User Agent 已恢复默认");
+                    invalidate();
+                }
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void applyUaInlineFocus() {
+        act.focusUaInline(sel == 0);
+        invalidate();
     }
 
     /** V10.28：文本详情页；showReset=true 时提供「恢复默认」可焦点按钮（全局 UA）。 */
     private void drawTextPage(Canvas c, String title, String value, boolean showReset) {
-        float W = getWidth(), H = getHeight();
-        float x0 = Ui.contentX(), w = Math.min(Ui.dpf(820), W - x0 - Ui.dpf(20));
-        Ui.drawTextTop(c, title, x0, panelTop() + Ui.dpf(10), tH2);
-        Ui.rr(c, x0, panelTop() + Ui.dpf(48), x0 + w, panelTop() + Ui.dpf(132), Ui.dpf(8), pRow);
+        float x0 = cx(), w = cw();
+        float y0 = titleBar(c, title, tH2);
+
+        c.drawText("当前值", x0 + Ui.dpf(2), y0 + Ui.dpf(12), tSec);
+        float cardTop = y0 + Ui.dpf(18);
+        Ui.rr(c, x0, cardTop, x0 + w, cardTop + Ui.dpf(84), Ui.dpf(10), pCard);
         String[] lines = Ui.wrap(value, tBody, w - Ui.dpf(28), 3);
         for (int i = 0; i < lines.length; i++)
-            c.drawText(lines[i], x0 + Ui.dpf(14), panelTop() + Ui.dpf(72) + i * Ui.lineHeight(tBody), tBody);
+            c.drawText(lines[i], x0 + Ui.dpf(16), cardTop + Ui.dpf(26) + i * Ui.lineHeight(tBody), tBody);
 
         if (showReset) {
             boolean on = hasFocus() && sel == 1;
-            float by = panelTop() + Ui.dpf(146);
-            Ui.rr(c, x0, by, x0 + Ui.dpf(160), by + Ui.dpf(40), Ui.dpf(8), on ? pRowF : pRow);
-            Ui.textCenter(c, "恢复默认", x0 + Ui.dpf(80), by + Ui.dpf(20),
-                    on ? tRowF : tRow);
+            float by = cardTop + Ui.dpf(96);
+            Ui.rr(c, x0, by, x0 + Ui.dpf(180), by + Ui.dpf(44), Ui.dpf(10), on ? pRowF : pCard);
+            Icons.draw(c, Icons.REFRESH, x0 + Ui.dpf(24), by + Ui.dpf(22), Ui.dpf(14),
+                    on ? 0xFF0A0A0B : Ui.TEXT2, 1.7f);
+            Ui.textLeft(c, "恢复默认", x0 + Ui.dpf(44), by + Ui.dpf(22), on ? tRowF : tRow);
         }
     }
 
     private void drawAdv(Canvas c) {
-        float W = getWidth(), H = getHeight();
-        float x0 = Ui.contentX(), w = Math.min(Ui.dpf(820), W - x0 - Ui.dpf(20));
-        Ui.drawTextTop(c, "TMDB / 代理（占位配置）", x0, panelTop() + Ui.dpf(10), tH2);
+        float H = getHeight();
+        float x0 = cx(), w = cw();
+        float y0 = titleBar(c, "TMDB / 代理", tH2);
         String[] labels = {"TMDB API Key", "TMDB 代理地址", "raw 代理地址"};
         String[] vals = {Prefs.tmdbKey(), Prefs.tmdbProxy(), Prefs.rawProxy()};
-        float y = panelTop() + Ui.dpf(48);
+
+        c.drawText("占位配置", x0 + Ui.dpf(2), y0 + Ui.dpf(12), tSec);
+        float cardTop = y0 + Ui.dpf(18), rowH = Ui.dpf(48);
+        Ui.rr(c, x0, cardTop, x0 + w, cardTop + labels.length * rowH, Ui.dpf(10), pCard);
         for (int i = 0; i < labels.length; i++) {
+            float y = cardTop + i * rowH;
             boolean f = hasFocus() && sel == i;
-            Ui.rr(c, x0, y, x0 + w, y + Ui.dpf(48), Ui.dpf(8), f ? pRowF : pRow);
+            if (f) Ui.rr(c, x0, y, x0 + w, y + rowH, Ui.dpf(10), pRowF);
+            if (i > 0) c.drawRect(x0 + Ui.dpf(12), y, x0 + w - Ui.dpf(12), y + Ui.dpf(0.6f), pSep);
             Paint tp = f ? tRowF : tRow, dp = f ? tDescF : tDesc;
             String v = vals[i] == null || vals[i].length() == 0 ? "（未设置）" : vals[i];
-            c.drawText(labels[i], x0 + Ui.dpf(14), y + Ui.dpf(18), tp);
-            c.drawText(Ui.cut(v, dp, w - Ui.dpf(160)), x0 + Ui.dpf(14), y + Ui.dpf(37), dp);
-            y += Ui.dpf(54);
+            c.drawText(labels[i], x0 + Ui.dpf(16), y + Ui.dpf(18), tp);
+            c.drawText(Ui.cut(v, dp, w - Ui.dpf(160)), x0 + Ui.dpf(16), y + Ui.dpf(37), dp);
         }
-        Ui.drawTextTop(c, "raw 代理用于 raw.githubusercontent.com 地址，可留空", x0, H - Ui.dpf(20), tBody);
+        Ui.drawTextTop(c, "raw 代理用于 raw.githubusercontent.com 地址，可留空", x0, panelBottom - Ui.dpf(20), tBody);
     }
 
     private void drawKeys(Canvas c) {
-        float W = getWidth(), H = getHeight();
-        // 与主面板坐标系对齐：px=contentX-6, pw=min(820, ...)，子区 x0=px+18, w=pw-36
-        float px = Ui.contentX() - Ui.dpf(6), pw = Math.min(Ui.dpf(820), W - px - Ui.dpf(20));
-        float x0 = px + Ui.dpf(18), w = pw - Ui.dpf(36);
-        Ui.drawTextTop(c, "按键功能说明", x0, panelTop() + Ui.dpf(10), tH2);
+        float H = getHeight();
+        float x0 = cx(), w = cw();
+        float y0 = titleBar(c, "按键功能说明", tH2);
         String[][] groups = {
                 {"首页", "左右 选择 · 确定 进入 · 上下 换台 · 返回 二次确认退出"},
                 {"直播频道", "上下左右 移动焦点 · 确定 全屏播放 · 菜单 收藏\n返回 先回分组按钮，再回首页；分组左右循环"},
@@ -347,14 +628,14 @@ final class SettingsScreen extends Screen {
         // V10.28：标签宽度随文字自适应、正文裁切到剩余宽度、卡片高度按行数算，
         // 解决「文字溢出标签、内部背景溢出父面板」。
         Paint tKeyTag = Ui.text(9.5f, 0xFF0A0A0B, true);
-        float y = panelTop() + Ui.dpf(46);
-        float bottomLimit = H - Ui.dpf(14);
+        float y = y0 + Ui.dpf(8);
+        float bottomLimit = panelBottom - Ui.dpf(14);
         for (String[] g : groups) {
             String[] lines = g[1].split("\\n");
             int lineN = Math.min(2, lines.length);
             float cardH = Ui.dpf(12 + 15 * lineN + 10);
             if (y + cardH > bottomLimit) break;
-            Ui.rr(c, x0, y, x0 + w, y + cardH, Ui.dpf(8), pRow);
+            Ui.rr(c, x0, y, x0 + w, y + cardH, Ui.dpf(8), pCard);
 
             // 标签：宽度按文字度量，最多占卡片 34%
             float maxTagW = w * 0.34f;
@@ -381,7 +662,7 @@ final class SettingsScreen extends Screen {
         if (focusIdx < 0 || focusIdx >= focusables.size()) return;
         Item it = items.get(focusables.get(focusIdx));
         float H = getHeight();
-        float top = it.y - scroll, bottom = top + Ui.dpf(34);
+        float top = it.y - scroll, bottom = top + Ui.dpf(ROW_H);
         if (top < listTop()) scroll -= (listTop() - top);
         if (bottom > H - Ui.dpf(24)) scroll += (bottom - (H - Ui.dpf(24)));
         if (scroll < 0) scroll = 0;
@@ -395,21 +676,34 @@ final class SettingsScreen extends Screen {
             switch (mode) {
                 case M_MAIN: act.goHome(); break;
                 case M_PL_EDIT: mode = M_PL; sel = editingIndex; break;
+                // V10.29：详情页原路返回管理列表，并定位回该源
+                case M_SRC_DETAIL:
+                    mode = detailEpg ? M_EPG : M_PL;
+                    sel = detailIndex;
+                    break;
+                case M_UA:
+                    act.hideUaInline();
+                    mode = M_MAIN;
+                    build();
+                    sel = 0;
+                    break;
                 default: mode = M_MAIN; build(); break;
             }
             invalidate(); return true;
         }
-        if (mode == M_KEYS || mode == M_UA || mode == M_ADV) {
+        // V10.29：源详情页操作集
+        if (mode == M_SRC_DETAIL) {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) sel = Math.max(0, sel - 1);
+            else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) sel = Math.min(detailActionCount() - 1, sel + 1);
+            else if (isConfirm(keyCode)) detailAction(sel);
+            invalidate(); return true;
+        }
+        if (mode == M_UA) return handleUaInlineKey(keyCode, e);
+        if (mode == M_KEYS || mode == M_ADV) {
             if (mode == M_KEYS) return true;
-            int n = mode == M_ADV ? 3 : mode == M_UA ? 2 : 1;
-            if (isConfirm(keyCode)) {
-                if (mode == M_UA) {
-                    if (sel == 1) {
-                        Sources.globalUa("");
-                        toast("User Agent 已恢复默认");
-                    } else editGlobalUa();
-                } else editAdv(sel);
-            } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) sel = Math.max(0, sel - 1);
+            int n = mode == M_ADV ? 3 : 1;
+            if (isConfirm(keyCode)) editAdv(sel);
+            else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) sel = Math.max(0, sel - 1);
             else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) sel = Math.min(n - 1, sel + 1);
             invalidate(); return true;
         }
@@ -425,11 +719,10 @@ final class SettingsScreen extends Screen {
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP) sel = Math.max(0, sel - 1);
             else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) sel = Math.min(n, sel + 1);
             else if (isConfirm(keyCode)) {
-                if (sel < n) activateSource(epg, sel); else addSource(epg);
-            } else if (keyCode == KeyEvent.KEYCODE_MENU && sel < n) deleteSource(epg, sel);
-            else if (keyCode == KeyEvent.KEYCODE_INFO && sel < n) {
-                if (epg) editEpg(sel);
-                else { editingIndex = sel; sel = 0; mode = M_PL_EDIT; }
+                // V10.29：点源进详情页；添加仍是直接表单
+                if (sel < n) {
+                    detailEpg = epg; detailIndex = sel; sel = 0; mode = M_SRC_DETAIL;
+                } else addSource(epg);
             }
             invalidate(); return true;
         }
@@ -517,6 +810,42 @@ final class SettingsScreen extends Screen {
         });
     }
 
+    /** V10.29：源详情页操作分派。 */
+    private void detailAction(int which) {
+        final int i = detailIndex;
+        final boolean epg = detailEpg;
+        switch (which) {
+            case 0:  // 生效 / 重载
+                activateSource(epg, i);
+                break;
+            case 1:  // 编辑详细信息
+                if (epg) {
+                    editEpg(i);
+                } else {
+                    editingIndex = i; sel = 0; mode = M_PL_EDIT;
+                }
+                break;
+            case 2:  // EPG=重新拉取 / 播放列表=管理 EPG
+                if (epg) {
+                    EpgRepo.clear(); act.refreshEpg();
+                    toast("正在重新拉取节目单…");
+                } else {
+                    // UHF「管理 EPG」语义：跳到电视指南管理页
+                    mode = M_EPG; sel = Sources.epgSel();
+                }
+                break;
+            case 3:  // 删除（官方源已在入口隐藏，这里再做一次守卫）
+                if (!lockedSource(epg, i)) {
+                    deleteSource(epg, i);
+                    mode = epg ? M_EPG : M_PL;
+                    sel = Math.max(0, Math.min(detailIndex, sourceCount(epg)));
+                }
+                break;
+            default: break;
+        }
+        invalidate();
+    }
+
     private void deleteSource(boolean epg, int i) {
         if (epg) {
             List<Sources.EpgSource> l = Sources.epgSources();
@@ -572,13 +901,6 @@ final class SettingsScreen extends Screen {
         });
     }
 
-    private void editGlobalUa() {
-        act.promptInput("全局 User Agent", Sources.globalUa(), "ua", new InputScreen.Cb() {
-            public void onDone(String v) { Sources.globalUa(v); toast("已保存 User Agent"); invalidate(); }
-            public void onCancel() {}
-        });
-    }
-
     private void editAdv(final int i) {
         String[] titles = {"TMDB API Key", "TMDB 代理地址", "raw 代理地址"};
         String init = i == 0 ? Prefs.tmdbKey() : i == 1 ? Prefs.tmdbProxy() : Prefs.rawProxy();
@@ -610,7 +932,10 @@ final class SettingsScreen extends Screen {
             case A_CLEAR: act.clearCache(); break;
             case A_EPG_MANAGE: sel = Sources.epgSel(); mode = M_EPG; break;
             case A_PL_MANAGE: sel = Sources.plSel(); mode = M_PL; break;
-            case A_UA: sel = 0; mode = M_UA; break;
+            case A_UA:
+                sel = 0; mode = M_UA;
+                act.showUaInline(Sources.globalUa());
+                break;
             case A_ADV: sel = 0; mode = M_ADV; break;
             case A_KEYS: mode = M_KEYS; break;
             case A_VERSION: toast("CCTV Live V" + appVersion()); break;

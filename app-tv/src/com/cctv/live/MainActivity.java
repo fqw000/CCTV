@@ -3,6 +3,7 @@ package com.cctv.live;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Bundle;
@@ -12,6 +13,8 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 import android.widget.VideoView;
@@ -45,6 +48,9 @@ public class MainActivity extends Activity {
     private ListSheet listSheet;
     private EpgSheet epgSheet;
     private InputScreen inputScreen;
+    /** V10.31：User Agent 页内编辑框（覆盖在当前值卡片上，不走二级弹窗）。 */
+    private EditText uaInlineEdit;
+    private GradientDrawable uaEditBgNormal, uaEditBgFocus;
     /** V10.27：应用内即时消息（替代 Toast，重复触发只显示最后一条）。 */
     private MsgView msg;
     /** V10.27：播放控件 HUD（右键呼出）。 */
@@ -305,10 +311,34 @@ public class MainActivity extends Activity {
         });
         root.addView(controlHud);
 
+        // V10.31：页内 UA 输入框。位置由 SettingsScreen 按当前面板几何设置。
+        uaEditBgNormal = Ui.round(0xFF2C2C2E, 0xFF3A3A3C);
+        uaEditBgFocus = Ui.round(0xFF3A3A3C, Ui.ACCENT);
+        uaInlineEdit = new EditText(this);
+        uaInlineEdit.setTextColor(Color.WHITE);
+        uaInlineEdit.setHintTextColor(0xFF6E6E73);
+        uaInlineEdit.setTextSize(12f);
+        uaInlineEdit.setSingleLine(true);
+        uaInlineEdit.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(12), Ui.dp(8));
+        uaInlineEdit.setBackground(uaEditBgNormal);
+        uaInlineEdit.setVisibility(View.GONE);
+        root.addView(uaInlineEdit, new FrameLayout.LayoutParams(0, 0));
+
         msg = new MsgView(this);
         msg.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(msg);
+
+        // V10.30：H5E 提示由推片线程判定，统一切回 UI 线程显示。
+        LiveProxy.setH5eNotice(new Runnable() {
+            public void run() {
+                ui.post(new Runnable() {
+                    public void run() {
+                        toast("网络波动，调整为 H5E 播放不完美，等待网络恢复");
+                    }
+                });
+            }
+        });
 
         audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
 
@@ -364,6 +394,75 @@ public class MainActivity extends Activity {
 
     void toast(String s) {
         if (msg != null) msg.show(s);
+    }
+
+    /* ===== V10.31：User Agent 页内编辑支持 ===== */
+
+    boolean uaInlineVisible() {
+        return uaInlineEdit != null && uaInlineEdit.getVisibility() == View.VISIBLE;
+    }
+
+    void showUaInline(String initial) {
+        if (uaInlineEdit == null) return;
+        uaInlineEdit.setText(initial == null ? "" : initial);
+        uaInlineEdit.setSelection(uaInlineEdit.length());
+        uaInlineEdit.setVisibility(View.VISIBLE);
+        // V10.31：只显示焦点样式，不抢焦点、不弹软键盘；
+        // 否则遥控器 BACK/方向键会被输入法抢占，无法到达下方按钮。
+        uaInlineEdit.setBackground(uaEditBgFocus);
+    }
+
+    void layoutUaInline(float x, float y, float w, float h) {
+        if (uaInlineEdit == null) return;
+        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) uaInlineEdit.getLayoutParams();
+        if (p == null) {
+            p = new FrameLayout.LayoutParams(0, 0);
+            uaInlineEdit.setLayoutParams(p);
+        }
+        p.width = Math.round(w);
+        p.height = Math.round(h);
+        p.gravity = android.view.Gravity.TOP | android.view.Gravity.LEFT;
+        p.setMargins(Math.round(x), Math.round(y), 0, 0);
+        uaInlineEdit.setLayoutParams(p);
+    }
+
+    /** focus=true 时把焦点交给输入框；false 时回到设置页按钮焦点。默认不弹软键盘。 */
+    void focusUaInline(boolean on) { focusUaInline(on, false); }
+
+    /** showIme=true 仅在用户明确在当前值上按确定时调用。 */
+    void focusUaInline(boolean on, boolean showIme) {
+        if (uaInlineEdit == null) return;
+        uaInlineEdit.setBackground(on ? uaEditBgFocus : uaEditBgNormal);
+        InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (on) {
+            uaInlineEdit.setFocusable(true);
+            uaInlineEdit.setFocusableInTouchMode(true);
+            uaInlineEdit.requestFocus();
+            if (showIme && im != null) im.showSoftInput(uaInlineEdit, InputMethodManager.SHOW_IMPLICIT);
+        } else {
+            if (im != null) im.hideSoftInputFromWindow(uaInlineEdit.getWindowToken(), 0);
+            uaInlineEdit.clearFocus();
+            uaInlineEdit.setFocusable(false);
+            uaInlineEdit.setFocusableInTouchMode(false);
+            if (settings != null) settings.requestFocus();
+        }
+    }
+
+    String uaInlineText() {
+        return uaInlineEdit == null ? "" : uaInlineEdit.getText().toString();
+    }
+
+    void setUaInlineText(String s) {
+        if (uaInlineEdit == null) return;
+        uaInlineEdit.setText(s == null ? "" : s);
+        uaInlineEdit.setSelection(uaInlineEdit.length());
+    }
+
+    void hideUaInline() {
+        if (uaInlineEdit == null) return;
+        InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (im != null) im.hideSoftInputFromWindow(uaInlineEdit.getWindowToken(), 0);
+        uaInlineEdit.setVisibility(View.GONE);
     }
 
     /* ==================== 播放 ==================== */
@@ -1052,9 +1151,10 @@ public class MainActivity extends Activity {
     /* ==================== 全局按键 ==================== */
 
     private long lastKeySoundAt = 0;
-    /** V10.28：ToneGenerator 合成按键音。系统 FX_KEYPRESS_STANDARD 在多数电视上
-     * 无对应音源、调用后无声；改用本地合成短音，不依赖任何外部资源。 */
+    /** V10.31：按键音双通道。电视端系统 FX 音源经常缺失，ToneGenerator 音量过低
+     * 在 MiTV4A 上同样听不到；这里同时触发系统音效与高音量合成音，任一通道可用即可。 */
     private android.media.ToneGenerator keyTone = null;
+    private android.media.ToneGenerator keyToneSystem = null;
 
     private void maybeKeySound(int c) {
         if (!Prefs.keySound()) return;
@@ -1064,14 +1164,30 @@ public class MainActivity extends Activity {
                 || c == KeyEvent.KEYCODE_BACK || c == KeyEvent.KEYCODE_MENU;
         if (!nav) return;
         long now = System.currentTimeMillis();
-        if (now - lastKeySoundAt < 60L) return;
+        if (now - lastKeySoundAt < 70L) return;
         lastKeySoundAt = now;
+        // 通道 1：系统按键音（部分 ROM 无声，但不影响通道 2）
+        try {
+            if (audio != null) audio.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD);
+        } catch (Throwable ignore) {}
+        // 通道 2：本地合成音，音量由 12 提到 80、时长 40→70ms。
         try {
             if (keyTone == null) {
-                keyTone = new android.media.ToneGenerator(AudioManager.STREAM_MUSIC, 12);
+                keyTone = new android.media.ToneGenerator(AudioManager.STREAM_MUSIC, 80);
             }
-            keyTone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 40);
-        } catch (Throwable ignore) {}
+            keyTone.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 70);
+        } catch (Throwable t) {
+            keyTone = null;
+        }
+        // 通道 3：系统流合成音，覆盖只路由 STREAM_MUSIC 的电视 ROM。
+        try {
+            if (keyToneSystem == null) {
+                keyToneSystem = new android.media.ToneGenerator(AudioManager.STREAM_SYSTEM, 80);
+            }
+            keyToneSystem.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 70);
+        } catch (Throwable t) {
+            keyToneSystem = null;
+        }
     }
 
     @Override
@@ -1081,8 +1197,16 @@ public class MainActivity extends Activity {
         maybeKeySound(c);
 
         if (c == KeyEvent.KEYCODE_BACK) return handleBack();
-        // 系统输入法打开时，按键交给 EditText，不被页面/播放器逻辑截获
+        // V10.29：输入面板可见时，导航键/确认键先交给表单移动焦点；
+        // 表单不消费的键（文本、删除、输入法操作）才交给 EditText/系统输入法。
         if (inputScreen != null && inputScreen.getVisibility() == View.VISIBLE) {
+            if (inputScreen.handleKey(c, e)) return true;
+            return super.dispatchKeyEvent(e);
+        }
+        // V10.31：UA 页内输入可见时，导航键先交给设置页切换焦点；
+        // 文本键、删除键、输入法动作继续交给 EditText/系统。
+        if (uaInlineVisible() && settings != null && screen == S_SET) {
+            if (settings.handleUaInlineKey(c, e)) return true;
             return super.dispatchKeyEvent(e);
         }
 
@@ -1220,8 +1344,11 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         ui.removeCallbacksAndMessages(null);
+        LiveProxy.setH5eNotice(null);
+        hideUaInline();
         if (proxy != null) proxy.stop();
         if (soft != null) soft.release();
         if (keyTone != null) { try { keyTone.release(); } catch (Throwable ignore) {} keyTone = null; }
+        if (keyToneSystem != null) { try { keyToneSystem.release(); } catch (Throwable ignore) {} keyToneSystem = null; }
     }
 }

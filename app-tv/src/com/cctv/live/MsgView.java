@@ -43,7 +43,7 @@ final class MsgView extends View {
         if (text.length() == 0) return;
         float maxW = Math.min(Ui.dpf(900), getWidth() - Ui.dpf(80));
         float w = Math.max(Ui.dpf(220), Math.min(maxW, tMsg.measureText(text) + Ui.dpf(70)));
-        float h = Ui.dpf(40);
+        float h = Ui.dpf(32);   // V10.31：消息条进一步压低，保持单行与底部位置
         float x = (getWidth() - w) / 2f;
         // V10.28：即时消息由顶部改到底部显示，避免遮挡画面上方 LIVE/台标。
         float y = getHeight() - Ui.dpf(64) - h;

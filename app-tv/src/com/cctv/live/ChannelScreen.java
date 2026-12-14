@@ -28,6 +28,7 @@ final class ChannelScreen extends Screen {
     private final Paint pRing = Ui.stroke(0xFFFFFFFF, Ui.dpf(2f));
     private final Paint pSheet = Ui.fill(0xE6101012);
     private final Paint pSheetStroke = Ui.stroke(0x12FFFFFF, Ui.dpf(0.6f));
+    private final Paint pTitleRule = Ui.fill(0x14FFFFFF);   // V10.30：标题栏分割线
     private final Paint pChip = Ui.fill(0x12FFFFFF);
     private final Paint pChipOn = Ui.fill(0xFFFFFFFF);
     private final Paint pAccent = Ui.fill(Ui.ACCENT);
@@ -139,23 +140,31 @@ final class ChannelScreen extends Screen {
     @Override
     protected void onDraw(Canvas c) {
         float W = getWidth(), H = getHeight();
-        float x0 = Ui.contentX();
 
-        // V10.28：标题统一画在浮层内部左上角（与电视指南/设置一致），贴底无下圆角
-        float sheetX = Ui.contentX() - Ui.dpf(6), sheetW = W - sheetX - Ui.dpf(20);
+        // V10.31：浮层水平真正居中，左右边距与设置/指南一致
+        float sheetX = Ui.panelX(W);
+        float sheetW = Ui.panelW(W);
+        // 内容区与设置/指南一致：面板左右各内缩 18dp
+        float contentX = sheetX + Ui.dpf(18);
+        float contentRight = sheetX + sheetW - Ui.dpf(18);
         float sh = sheetH(), sheetY = H - sh;
         Ui.rr(c, sheetX, sheetY, sheetX + sheetW, sheetY + sh, Ui.dpf(15), pSheet);
         Ui.rr(c, sheetX, sheetY, sheetX + sheetW, sheetY + sh, Ui.dpf(15), pSheetStroke);
         c.drawRect(sheetX, H - Ui.dpf(15), sheetX + sheetW, H, pSheet);
 
-        // 标题（浮层内部左上角，橙色）
-        Ui.drawTextTop(c, "直播频道", sheetX + Ui.dpf(20), sheetY + Ui.dpf(10), tTitle);
+        // V10.30：UHF 标题栏——橙色返回箭头 + 居中标题 + 分割线（与设置/指南统一）
+        Icons.draw(c, Icons.BACK, contentX + Ui.dpf(11), sheetY + Ui.dpf(24),
+                Ui.dpf(15), Ui.ACCENT, 2.2f);
+        float titleW = tTitle.measureText("直播频道");
+        c.drawText("直播频道", contentX + (contentRight - contentX - titleW) / 2f,
+                sheetY + Ui.dpf(10) - tTitle.getFontMetrics().ascent, tTitle);
+        c.drawRect(contentX, sheetY + Ui.dpf(44),
+                contentRight, sheetY + Ui.dpf(44) + Ui.dpf(0.7f), pTitleRule);
         String count = list.size() + " 路";
-        c.drawText(count, sheetX + sheetW - Ui.dpf(20) - tSub.measureText(count),
+        c.drawText(count, contentRight - tSub.measureText(count),
                 sheetY + Ui.dpf(22), tSub);
 
-        float pad = Ui.dpf(20);
-        float gridX = sheetX + pad, gridW = sheetW - pad * 2;
+        float gridX = contentX, gridW = contentRight - contentX;
 
         // 分类胶囊
         float chipY = sheetY + Ui.dpf(TITLE_H), chipH = Ui.dpf(26), cx = gridX;

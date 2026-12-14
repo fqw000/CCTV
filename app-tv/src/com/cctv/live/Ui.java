@@ -3,6 +3,7 @@ package com.cctv.live;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.Typeface;
 import android.util.DisplayMetrics;
 
@@ -23,6 +24,21 @@ final class Ui {
         if (screenW < screenH) return dpf(20);            // 竖屏手机
         if (screenW / density < 900) return dpf(24);       // 窄横屏手机
         return dpf(56);
+    }
+
+    /**
+     * V10.31：统一浮层几何。旧实现把浮层左对齐到 contentX，宽度封顶 820dp 后
+     * 右侧留下大片空白，视觉上不居中。现在改为“最大 820dp、水平真正居中”，
+     * 左右边距始终相等；窄屏至少保留 20dp 边距。
+     */
+    static float panelW(float viewW) {
+        float w = Math.max(1f, viewW) - contentX() * 2f;
+        if (w < dpf(280)) w = Math.max(dpf(240), Math.max(1f, viewW) - dpf(40));
+        return Math.min(dpf(820), w);
+    }
+
+    static float panelX(float viewW) {
+        return (Math.max(1f, viewW) - panelW(viewW)) / 2f;
     }
 
     static void init(DisplayMetrics m) {
@@ -52,6 +68,16 @@ final class Ui {
 
     static int alpha(int color, float a) {
         return (color & 0x00FFFFFF) | (Math.round(Math.max(0, Math.min(1, a)) * 255) << 24);
+    }
+
+    /** V10.31：通用圆角矩形背景（用于页内输入框等原生控件）。 */
+    static GradientDrawable round(int fill, int stroke) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.RECTANGLE);
+        d.setCornerRadius(dpf(10));
+        d.setColor(fill);
+        d.setStroke(dp(1.5f), stroke);
+        return d;
     }
 
     static int mix(int a, int b, float t) {

@@ -76,8 +76,8 @@ final class ControlHud extends Screen {
     protected void onDraw(Canvas c) {
         float W = getWidth(), H = getHeight();
         c.drawRect(0, 0, W, H, pDim);
-        float x = Ui.contentX() - Ui.dpf(6);
-        float w = W - x - Ui.dpf(20);
+        float x = Ui.panelX(W);
+        float w = Ui.panelW(W);
         float top = H * 0.42f;
         Ui.rr(c, x, top, x + w, H, Ui.dpf(16), pPanel);
         Ui.rr(c, x, top, x + w, H, Ui.dpf(16), pStroke);

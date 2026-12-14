@@ -97,15 +97,22 @@ final class GuideScreen extends Screen {
 
     /* ==================== 几何 ==================== */
 
-    private float x0() { return Ui.contentX(); }
+    /** V10.31：面板水平真正居中，左右边距相等。 */
+    private float panelW() { return Ui.panelW(getWidth()); }
+    private float panelX() { return Ui.panelX(getWidth()); }
+    private float x0() { return panelX() + Ui.dpf(18); }   // 内容区相对面板内缩 18dp
     private float chW() { return Ui.dpf(116); }
-    private float rowH() { return Ui.dpf(40); }   // V10.28：40dp，面板内多显示约 2 行填满底部
+    /** V10.31：行高按可用高度均分，保证最后一行完整落在面板内。 */
+    private float availH() { return Math.max(Ui.dpf(38), getHeight() - top() - Ui.dpf(2)); }
+    private float rowH() { return availH() / rowsVisible(); }
     private float gridX() { return x0() + chW(); }
-    private float gridW() { return getWidth() - gridX() - Ui.dpf(24); }
+    private float gridW() { return panelW() - Ui.dpf(36) - chW(); }
+    private float contentRight() { return x0() + panelW() - Ui.dpf(36); }
     private float panelTop() { return getHeight() * 0.30f; }   // V10.28：与直播频道/设置浮层顶部对齐
-    private float top() { return panelTop() + Ui.dpf(56); }
-    /** V10.28：行数按面板可用高度算满，底部仅留 4dp，消除大片空白。 */
-    private int rowsVisible() { return Math.max(1, (int) Math.floor((getHeight() - top() - Ui.dpf(4)) / rowH())); }
+    // V10.30：标题栏(0~44)+信息行(48~64)+表头(66~92)，表头底=网格顶，标题不再被遮挡
+    private float top() { return panelTop() + Ui.dpf(92); }
+    /** V10.31：行数向下取整保证末行不裁切，剩余高度由 rowH() 均分吸收。 */
+    private int rowsVisible() { return Math.max(1, (int) Math.floor(availH() / Ui.dpf(38))); }
     private float pxPerMin() { return gridW() / WINDOW_MIN; }
 
     private float xOf(long sec) {
@@ -155,27 +162,33 @@ final class GuideScreen extends Screen {
     @Override
     protected void onDraw(Canvas c) {
         float W = getWidth(), H = getHeight();
-        c.drawRect(0, 0, W, H, pBg);
         float pt = panelTop();
-        Ui.rr(c, Ui.contentX() - Ui.dpf(6), pt, W - Ui.dpf(20), H, Ui.dpf(16), pPanel);
-        Ui.rr(c, Ui.contentX() - Ui.dpf(6), pt, W - Ui.dpf(20), H, Ui.dpf(16), pPanelStroke);
-        c.drawRect(Ui.contentX() - Ui.dpf(6), H - Ui.dpf(16), W - Ui.dpf(20), H, pPanel);
+        c.drawRect(0, 0, W, H, pBg);
+        // V10.30：面板左右边距与设置/直播频道统一（px=contentX-6, pw=min(820,...)）
+        float px = panelX(), pw = panelW();
+        Ui.rr(c, px, pt, px + pw, H, Ui.dpf(16), pPanel);
+        Ui.rr(c, px, pt, px + pw, H, Ui.dpf(16), pPanelStroke);
+        c.drawRect(px, H - Ui.dpf(16), px + pw, H, pPanel);
 
         float x0 = x0(), top = top(), rh = rowH();
         float gx = gridX(), gw = gridW();
 
-        // 标题
-        Ui.drawTextTop(c, "电视指南", x0, pt + Ui.dpf(10), tTitle);
+        // V10.30：UHF 标题栏——橙色返回箭头 + 居中标题 + 分割线（与设置/直播频道统一）
+        Icons.draw(c, Icons.BACK, x0 + Ui.dpf(11), pt + Ui.dpf(24), Ui.dpf(15), Ui.ACCENT, 2.2f);
+        float titleW = tTitle.measureText("电视指南");
+        c.drawText("电视指南", x0 + (pw - Ui.dpf(36) - titleW) / 2f,
+                pt + Ui.dpf(10) - tTitle.getFontMetrics().ascent, tTitle);
+        c.drawRect(x0, pt + Ui.dpf(44), contentRight(), pt + Ui.dpf(44) + Ui.dpf(0.7f), pRule);
 
-        // 焦点频道名 + 节目名；无有效 EPG 时明确提示
+        // 焦点频道名 + 节目名；无有效 EPG 时明确提示（标题下方独立行）
         String nowTitle = nowTitleOf(focusRow);
         String info = Channels.ALL.get(focusRow).name + " · "
                 + ("暂无节目单".equals(nowTitle) ? "暂无节目单" : nowTitle);
-        Ui.drawTextTop(c, Ui.cut(info, tSub, gw * 0.8f),
-                x0 + tTitle.measureText("电视指南") + Ui.dpf(16), pt + Ui.dpf(22), tSub);
+        Ui.drawTextTop(c, Ui.cut(info, tSub, pw - Ui.dpf(72)),
+                x0, pt + Ui.dpf(50), tSub);
 
         // 表头时间轴
-        c.drawRect(x0, top - Ui.dpf(26), W - Ui.dpf(24), top, pHeader);
+        c.drawRect(x0, top - Ui.dpf(26), contentRight(), top, pHeader);
         Paint.FontMetrics tfm = tTick.getFontMetrics();
         for (long t = (windowStart + 1799) / 1800 * 1800; t <= windowStart + WINDOW_MIN * 60L; t += 1800) {
             float x = xOf(t);
@@ -184,7 +197,7 @@ final class GuideScreen extends Screen {
             Calendar cal = Calendar.getInstance();
             cal.setTimeInMillis(t * 1000L);
             String lab = String.format("%02d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE));
-            if (x + Ui.dpf(5) + tTick.measureText(lab) < W - Ui.dpf(26)) {
+            if (x + Ui.dpf(5) + tTick.measureText(lab) < contentRight() - Ui.dpf(2)) {
                 c.drawText(lab, x + Ui.dpf(5), top - Ui.dpf(8), tTick);
             }
         }
@@ -194,8 +207,8 @@ final class GuideScreen extends Screen {
         int vis = rowsVisible();
         for (int r = offsetRow; r < Math.min(Channels.ALL.size(), offsetRow + vis); r++) {
             float ry = top + (r - offsetRow) * rh;
-            if (r == focusRow) c.drawRect(x0, ry, W - Ui.dpf(24), ry + rh, pRowFocus);
-            else if (r % 2 == 1) c.drawRect(x0, ry, W - Ui.dpf(24), ry + rh, pRowAlt);
+            if (r == focusRow) c.drawRect(x0, ry, contentRight(), ry + rh, pRowFocus);
+            else if (r % 2 == 1) c.drawRect(x0, ry, contentRight(), ry + rh, pRowAlt);
 
             drawChannelCell(c, Channels.ALL.get(r), x0, ry, rh, r == focusRow);
             drawRowPrograms(c, r, ry, rh, gx, gw);
