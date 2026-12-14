@@ -15,6 +15,9 @@ final class Diag {
 
     static volatile String where = "";   // 当前处于哪一步
     static volatile String err = "";     // 最后一条错误（空 = 正常）
+    /** V10.26：err 是否来自可恢复的试探失败。此类错误在成功推片后自动清除，
+     *  避免"分片试探失败但换一种取法就成功"的 418 常驻成"信号中断"。 */
+    static volatile boolean errTransient = false;
     static volatile String src = "";     // 当前线路 host / 协议
     static volatile long bytes = 0;      // 已推给播放器的字节数
     static volatile int segs = 0;        // 已推送分片数
@@ -33,8 +36,21 @@ final class Diag {
         String msg = t == null ? "未知错误" : (t.getClass().getSimpleName()
                 + (t.getMessage() == null ? "" : ": " + t.getMessage()));
         err = at + " → " + msg;
+        errTransient = false;
         log("✗ " + err);
         if (t != null) t.printStackTrace(System.out);
+    }
+
+    /** 可恢复的试探失败：同样写 HUD，但打上标记，成功推片后自动撤销。 */
+    static void failTransient(String at, Throwable t) {
+        fail(at, t);
+        errTransient = true;
+    }
+
+    /** 推流已恢复：撤销试探类错误。真实故障（errTransient=false）不受影响。 */
+    static void clearTransientErr() {
+        if (errTransient) err = "";
+        errTransient = false;
     }
 
     static void drop(Throwable t) {
@@ -43,6 +59,7 @@ final class Diag {
 
     static void reset() {
         err = "";
+        errTransient = false;
         where = "";
         src = "";
         bytes = 0;

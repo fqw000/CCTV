@@ -329,7 +329,8 @@ final class Http {
 
     /**
      * 清空 DNS 缓存（403 时换一批边缘节点再试）。
-     * 注意：**不清** IP_STAT —— 哪些 IP 坏过必须记住，否则每次都要重新踩一遍。
+     * V10.26：**不清** IP_STAT —— badUntil 冷却状态必须跨 clearDns() 保留，
+     * 重建候选时由 sortCandidates() 直接排除冷却节点，避免同批坏节点被反复放回。
      */
     static void clearDns() {
         synchronized (Http.class) {
@@ -491,7 +492,21 @@ final class Http {
     }
 
     private static List<String> sortCandidates(String host, List<String> base, long now) {
-        List<String> sorted = new ArrayList<String>(base);
+        // V10.26：冷却中的节点直接排除，不再只是"排到最后"。
+        // 现场证据：403 后 clearDns() 重建候选，冷却中的 118.80.40.x / 221.204.10.x
+        // 又被放回并在 60 秒内反复重试。排除后才能真正换到调度池里的健康节点。
+        List<String> sorted = new ArrayList<String>(base.size());
+        for (String ip : base) {
+            IpStat s = IP_STAT.get(statKey(host, ip));
+            if (s != null && s.badUntil > now) continue;
+            sorted.add(ip);
+        }
+        // 全部节点都在冷却时不能返回空列表（会被上层误判为 DNS 故障），
+        // 此时解禁全部节点再试一轮；冷却本身会在 markBad 时重新计时。
+        if (sorted.isEmpty() && !base.isEmpty()) {
+            Diag.log("DNS " + host + " 候选全在冷却，暂解禁 " + base.size() + " 个");
+            sorted.addAll(base);
+        }
         Collections.sort(sorted, new Comparator<String>() {
             public int compare(String a, String b) {
                 IpStat sa = IP_STAT.get(statKey(host, a)), sb = IP_STAT.get(statKey(host, b));

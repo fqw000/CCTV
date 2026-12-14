@@ -227,6 +227,22 @@ public final class LiveProxy {
      * "只有 1 帧 + 只有声音 + 切清晰度能好几秒"的根因
      * （日志：meet dts gap current dts 8000001 last 11989334 / packet dropped）。
      */
+    /**
+     * V10.26：线路标签的单一权威来源。
+     * 只按「当前实际推流的 subUrl + bkMode」写入，由推片循环每轮调用。
+     * 旧实现在取票/降级/回切等 5 处分散写入，线路切换后残留旧标签，
+     * 真机曾出现「实际 BK 1080P 持续推片、HUD 却显示官网 H5E 360P」。
+     */
+    private static void syncPlayInfo(boolean bk, String url) {
+        if (bk) {
+            String host = BkChannel.hostOf(url);
+            PlayInfo.set("BK·" + (host != null && host.indexOf("dtocnc") >= 0 ? "dtocnc" : "ali"),
+                    "1080P", true);
+        } else {
+            PlayInfo.set("官网 H5E", PlayInfo.qualityOfVariant(url), false);
+        }
+    }
+
     private void streamLive(OutputStream out, String channel, String brPref) throws Exception {
         StringBuilder head = new StringBuilder();
         // 直播流没有 Content-Length，用 HTTP/1.0 + close 明确告诉播放器"读到连接关闭为止"。
@@ -280,8 +296,6 @@ public final class LiveProxy {
                         bkMode = true;
                         String host = BkChannel.hostOf(subUrl);
                         Diag.step("BK 线路 " + host + schemeOf(subUrl) + "（第 " + t + "/" + BK_INIT_TRY + " 次取票）");
-                        PlayInfo.set("BK·" + (host != null && host.indexOf("dtocnc") >= 0 ? "dtocnc" : "ali"),
-                                "1080P", true);
                     }
                 } catch (Exception e) {
                     Diag.fail("BK 取票 " + t + "/" + BK_INIT_TRY, e);
@@ -312,7 +326,6 @@ public final class LiveProxy {
                 String variantUrl = selectVariant(masterUrl, masterBody, brPref);
                 if (variantUrl != null) {
                     subUrl = Cctv.absolutize(masterUrl, variantUrl);
-                    PlayInfo.set("官网 H5E", PlayInfo.qualityOfVariant(variantUrl), false);
                 }
             } catch (Exception e) {
                 try { Thread.sleep(600); } catch (Exception ignore) {}
@@ -333,6 +346,9 @@ public final class LiveProxy {
         long nextPull = 0L; // 下次允许拉 playlist 的时刻（BK 专用节流）
         final long BK_PULL_INTERVAL = 10000L;
         while (running && !task.isCancelled()) {
+            // V10.26：唯一线路标签写入点。每轮以实际推流状态刷新一次，
+            // 任何切换（403 降级 / 回切 BK / BK 取票失败）都在下一轮自动纠正。
+            syncPlayInfo(bkMode, subUrl);
             try {
                 // 首屏加速说明：不再每 90 秒同步调用 playurls 刷新 URL。
                 // 那次调用是同步 HTTPS（老 CPU 上 1~3 秒），期间不推数据，
@@ -373,8 +389,6 @@ public final class LiveProxy {
                                 nextPull = 0L; loggedPlaylist = false; loggedSeg = false;
                                 segPrefix = null; pidHint = null;
                                 String bh = BkChannel.hostOf(subUrl);
-                                PlayInfo.set("BK·" + (bh != null && bh.indexOf("dtocnc") >= 0 ? "dtocnc" : "ali"),
-                                        "1080P", true);
                                 Diag.step("已回切 BK 明文 " + bh + schemeOf(subUrl));
                                 bkRecoverNote = "";
                                 recovered = true;
@@ -480,6 +494,8 @@ public final class LiveProxy {
                     cdnHops = 0;
                     Diag.bytes += enc.length;
                     Diag.segs++;
+                    // V10.26：推片成功即证明链路健康，撤销分片试探留下的临时错误。
+                    Diag.clearTransientErr();
                     if (Diag.segs == 1) {
                         Diag.err = "";
                         // 首片耗时是 This 版最关键的指标：LibVLC 的 network-caching
@@ -566,7 +582,6 @@ public final class LiveProxy {
                             loggedSeg = false;
                             failures = 0;
                             bkStrikes = 0;
-                            PlayInfo.set("官网 H5E", PlayInfo.qualityOfVariant(vu), false);
                             Diag.step("备用线路 " + BkChannel.hostOf(subUrl));
                         } else {
                             Diag.fail("备用线路无可用码率", null);
@@ -655,7 +670,6 @@ public final class LiveProxy {
                                     warmupLeft = WARMUP_SEGS; // V10.10：首片缺参考帧会花屏，丢 1 片
                                     failures = 0;
                                     bkStrikes = 0;
-                                    PlayInfo.set("官网 H5E", PlayInfo.qualityOfVariant(vu), false);
                                     Diag.step("BK 线路不可用 → 降级 H5E");
                                 }
                             } catch (Exception e2) {
@@ -721,6 +735,7 @@ public final class LiveProxy {
         StringBuilder trace = new StringBuilder();
         boolean saw403 = false;      // V10.19：403 是节点级拒绝，不是请求头问题
         boolean allFail403 = true;
+        Throwable firstErr = null;   // V10.26：全败时才升级为 HUD 错误
         for (int k = 0; k < POLICIES.length; k++) {
             int pol = (segPolicy + k) % POLICIES.length;
             String name = POLICIES[pol][0];
@@ -749,8 +764,14 @@ public final class LiveProxy {
                     return b;
                 }
             } catch (Exception e) {
-                // 只报第一次，避免每片刷屏；后续几种取法静默试
-                if (k == 0) Diag.fail("分片(" + name + ")", e);
+                // V10.26：矩阵试探失败只进日志，绝不写 Diag.err。
+                // 现场证据：418 后换 http/noq 取法立即成功、分片持续推送，
+                // 但旧实现把第一次失败写进 HUD，导致"信号中断"与正常画面长期矛盾。
+                if (firstErr == null) firstErr = e;
+                if (k == 0) Diag.log("分片(" + name + ") 试探失败 → "
+                        + (e instanceof Http.HttpError
+                           ? String.valueOf(((Http.HttpError) e).code)
+                           : e.getClass().getSimpleName()));
                 boolean is403 = e instanceof Http.HttpError && ((Http.HttpError) e).code == 403;
                 if (is403) { last403 = true; saw403 = true; } else allFail403 = false;
                 if (trace.length() > 0) trace.append(' ');
@@ -767,7 +788,10 @@ public final class LiveProxy {
             }
         }
         // 所有取法全败：把逐项结果打出来，才能区分「票不对」「路径不对」「节点不对」。
-        Diag.log("分片全败(" + (saw403 && allFail403 ? "403 提前退出" : POLICIES.length + " 法") + ") → " + trace);
+        // V10.26：此时才升级为 HUD 错误，且标记为可恢复 —— 上层换 CDN 成功后
+        // clearTransientErr() 会撤销提示，不再出现"提示常驻但播放正常"。
+        Diag.failTransient("分片全败(" + (saw403 && allFail403 ? "403 提前退出" : POLICIES.length + " 法") + ") → " + trace,
+                firstErr);
         return null;
     }
 
