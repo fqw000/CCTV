@@ -55,6 +55,8 @@ public class MainActivity extends Activity {
     private boolean epgSheetOpen = false;
     private boolean guideSheetOpen = false;
     private boolean channelPickerOpen = false;
+    /** V10.28：播放页右键呼出的频道列表（复用首页 ChannelScreen HUD）。 */
+    private boolean channelSheetOpen = false;
     private int sheetMode = 0;   // 1=频道列表 2=清晰度 3=线路
     private AudioManager audio;
 
@@ -263,7 +265,7 @@ public class MainActivity extends Activity {
         root.addView(overlay);
 
         overlay.setCb(new PlayerOverlay.Cb() {
-            public void onChannelClick() { openChannelPicker(); }
+            public void onChannelClick() { openChannelSheet(); }
             public void onQualityClick() { openQualityPicker(); }
             public void onLineClick() { openLinePicker(); }
             public void onKey(int keyCode) {
@@ -615,7 +617,9 @@ public class MainActivity extends Activity {
         controlHudOpen = false;
         epgSheetOpen = false;
         channelPickerOpen = false;
+        channelSheetOpen = false;
         listSheetOpen = false;
+        if (chScreen != null) { chScreen.onExitPicker(); chScreen.setVisibility(View.GONE); }
         if (epgSheet != null) epgSheet.setVisibility(View.GONE);
         if (listSheet != null) listSheet.setVisibility(View.GONE);
         if (controlHud != null) controlHud.setVisibility(View.GONE);
@@ -627,7 +631,8 @@ public class MainActivity extends Activity {
 
     private final Runnable hideOverlay = new Runnable() {
         public void run() {
-            if (playerMode && !controlHudOpen && !listSheetOpen && !epgSheetOpen) overlay.hide();
+            if (playerMode && !controlHudOpen && !listSheetOpen && !epgSheetOpen
+                    && !guideSheetOpen && !channelSheetOpen) overlay.hide();
         }
     };
 
@@ -678,6 +683,24 @@ public class MainActivity extends Activity {
     }
 
     void closeGuideSheetPublic() { closeGuideSheet(); }
+
+    /** V10.28：右键呼出频道列表——复用首页的 ChannelScreen HUD，焦点在「全部」分组当前频道。 */
+    private void openChannelSheet() {
+        if (channelSheetOpen) { closeChannelSheet(); return; }
+        ui.removeCallbacks(hideOverlay);
+        channelSheetOpen = true;
+        chScreen.onEnterAsPicker();
+        chScreen.setVisibility(View.VISIBLE);
+        chScreen.requestFocus();
+        overlay.setVisibility(View.GONE);
+    }
+
+    void closeChannelSheet() {
+        channelSheetOpen = false;
+        if (chScreen != null) { chScreen.onExitPicker(); chScreen.setVisibility(View.GONE); }
+        overlay.setVisibility(View.VISIBLE);
+        bumpOverlay();
+    }
 
     private void closeGuideSheet() {
         guideSheetOpen = false;
@@ -743,6 +766,7 @@ public class MainActivity extends Activity {
                 if (before != index) {
                     Prefs.lineMode(index);
                     toast("线路 → " + labels[index]);
+                    if (settings != null) settings.invalidate();   // V10.28：显示同步更新
                     reconnect();
                 }
             }
@@ -790,7 +814,7 @@ public class MainActivity extends Activity {
             case ControlHud.A_CHANNEL:
                 controlHudOpen = false;
                 controlHud.setVisibility(View.GONE);
-                openChannelPicker();
+                openChannelSheet();
                 break;
             case ControlHud.A_LINE:
                 controlHudOpen = false;
@@ -905,9 +929,14 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 供设置页调用：弹出文本输入面板。 */
-    void promptInput(String title, String initial, InputScreen.Cb cb) {
-        inputScreen.open(title, initial, cb);
+    /** 供设置页调用：弹出文本输入面板（带类型校验）。 */
+    void promptInput(String title, String initial, String validateType, InputScreen.Cb cb) {
+        inputScreen.open(title, initial, validateType, cb);
+    }
+
+    /** 名称 + URL 合并输入面板。 */
+    void promptPair(String title, String nameInit, String urlInit, InputScreen.Cb2 cb) {
+        inputScreen.openPair(title, nameInit, urlInit, cb);
     }
 
     /** 设置页：循环切换线路模式并重连。 */
@@ -978,10 +1007,19 @@ public class MainActivity extends Activity {
         PlaylistRepo.reload(new PlaylistRepo.Cb() {
             public void onDone(boolean custom, int count, String error) {
                 if (error != null) { toast("播放列表加载失败：" + error); return; }
-                playing = Channels.indexOf(wantedKey);
-                Prefs.lastKey(wantedKey);
+                // V10.28：新列表若不含原来的频道，回退到列表首个频道，避免定位到错误的 index 0。
+                int idx = Channels.indexOf(wantedKey);
+                boolean present = idx >= 0 && idx < Channels.ALL.size()
+                        && Channels.ALL.get(idx).key.equals(wantedKey);
+                if (!present) idx = 0;
+                playing = idx;
+                String key = Channels.ALL.get(idx).key;
+                Prefs.lastKey(key);
+                streamKey = key;
                 if (chScreen != null) chScreen.onEnterScreen();
                 if (guide != null) guide.onEnterScreen();
+                if (home != null) home.invalidate();
+                if (settings != null) settings.invalidate();
                 playErr = 0; Diag.reset(); reconnect();
                 toast("播放列表已生效 · " + count + " 路");
             }
@@ -1014,9 +1052,12 @@ public class MainActivity extends Activity {
     /* ==================== 全局按键 ==================== */
 
     private long lastKeySoundAt = 0;
+    /** V10.28：ToneGenerator 合成按键音。系统 FX_KEYPRESS_STANDARD 在多数电视上
+     * 无对应音源、调用后无声；改用本地合成短音，不依赖任何外部资源。 */
+    private android.media.ToneGenerator keyTone = null;
 
     private void maybeKeySound(int c) {
-        if (!Prefs.keySound() || audio == null) return;
+        if (!Prefs.keySound()) return;
         boolean nav = c == KeyEvent.KEYCODE_DPAD_UP || c == KeyEvent.KEYCODE_DPAD_DOWN
                 || c == KeyEvent.KEYCODE_DPAD_LEFT || c == KeyEvent.KEYCODE_DPAD_RIGHT
                 || c == KeyEvent.KEYCODE_DPAD_CENTER || c == KeyEvent.KEYCODE_ENTER
@@ -1025,7 +1066,12 @@ public class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         if (now - lastKeySoundAt < 60L) return;
         lastKeySoundAt = now;
-        try { audio.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD); } catch (Throwable ignore) {}
+        try {
+            if (keyTone == null) {
+                keyTone = new android.media.ToneGenerator(AudioManager.STREAM_MUSIC, 12);
+            }
+            keyTone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 40);
+        } catch (Throwable ignore) {}
     }
 
     @Override
@@ -1058,6 +1104,7 @@ public class MainActivity extends Activity {
         }
         if (playerMode) {
             if (controlHudOpen) { closeControlHud(); return true; }
+            if (channelSheetOpen) { closeChannelSheet(); return true; }
             if (guideSheetOpen) { closeGuideSheet(); return true; }
             if (listSheetOpen) { closeListSheet(); return true; }
             if (epgSheetOpen) { closeEpgSheet(); return true; }
@@ -1094,11 +1141,12 @@ public class MainActivity extends Activity {
                 paused = false; zap(-1); return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
                 paused = false; zap(1); return true;
-            // V10.27：左键频道列表 HUD，右键播放控件 HUD
+            // V10.28：左键播放控件 HUD（线路/分辨率在播放 HUD 基础上配置），
+            //         右键频道列表——复用首页 ChannelScreen 同一 HUD，焦点在「全部」当前频道。
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                openChannelPicker(); return true;
-            case KeyEvent.KEYCODE_DPAD_RIGHT:
                 openControlHud(); return true;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                openChannelSheet(); return true;
             case KeyEvent.KEYCODE_VOLUME_UP:
                 adjustVolume(1); return true;
             case KeyEvent.KEYCODE_VOLUME_DOWN:
@@ -1174,5 +1222,6 @@ public class MainActivity extends Activity {
         ui.removeCallbacksAndMessages(null);
         if (proxy != null) proxy.stop();
         if (soft != null) soft.release();
+        if (keyTone != null) { try { keyTone.release(); } catch (Throwable ignore) {} keyTone = null; }
     }
 }

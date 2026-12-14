@@ -77,10 +77,10 @@ final class ListSheet extends Screen {
             Ui.textLeft(c, items[i], x + Ui.dpf(24), ry + rowH() / 2f - Ui.dpf(1.5f), on ? tItemOn : tItem);
         }
         if (selected < items.length) {
-            float barY = top + bottomH - Ui.dpf(20);
+            float barY = top + bottomH - Ui.dpf(14);
             Ui.rr(c, x + Ui.dpf(20), barY, x + w - Ui.dpf(20), barY + Ui.dpf(2), Ui.dpf(1), pAccent);
         }
-        Ui.textCenter(c, "上下 选择 · 确定 播放 · 返回 关闭", x + w / 2f, top + bottomH - Ui.dpf(9), tHint);
+        // V10.28：不再显示按键操作说明。
     }
 
     @Override

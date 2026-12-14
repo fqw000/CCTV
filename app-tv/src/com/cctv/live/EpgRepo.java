@@ -111,6 +111,21 @@ final class EpgRepo {
 
     static boolean isLoading(String ch) { return LOADING.contains(ch); }
 
+    /** V10.28：探测「当前 EPG 源」是否能拉到有效节目单，不改内存缓存。
+     *  供设置页「生效 EPG」使用：只有真的拉到有效节目单才允许清除缓存切换。 */
+    interface ProbeCb { void onResult(boolean ok); }
+    static void probe(final ProbeCb cb) {
+        POOL.execute(new Runnable() {
+            public void run() {
+                List<Program> got = fetch("cctv1", dayKey());
+                final boolean ok = got != null && !got.isEmpty();
+                UI.post(new Runnable() {
+                    public void run() { if (cb != null) cb.onResult(ok); }
+                });
+            }
+        });
+    }
+
     /** 清空内存缓存（设置页“立即刷新”）。 */
     static void clear() {
         CACHE.clear();

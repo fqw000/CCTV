@@ -105,7 +105,6 @@ final class PlayerOverlay extends View {
             Ui.textCenter(c, "信号中断", W / 2f, H / 2f - Ui.dpf(30), tProg);
             Ui.textCenter(c, Ui.cut(Diag.errorText(), tHint, W - Ui.dpf(120)),
                     W / 2f, H / 2f + Ui.dpf(2), tHint);
-            Ui.textCenter(c, "上/下 换台 · 确定 重试", W / 2f, H / 2f + Ui.dpf(30), tHint);
         }
 
         pTop.setShader(topScrim);
@@ -128,10 +127,7 @@ final class PlayerOverlay extends View {
         float x = Ui.dpf(28);
         float bottom = H - Ui.dpf(20);
 
-        String hint = failed
-                ? "上/下 换台 · 确定 重试 · 左 频道 · 右 控件 · 菜单 指南 · 返回 退出"
-                : "上/下 换台 · 确定 暂停 · 左 频道 · 右 控件 · 菜单 指南";
-        c.drawText(Ui.cut(hint, tHint, W - Ui.dpf(56)), x, bottom, tHint);
+        // V10.28：不再显示按键操作说明。
 
         float barY = bottom - Ui.dpf(11) - Ui.dpf(16);
         float barW = W - Ui.dpf(56);
@@ -154,36 +150,17 @@ final class PlayerOverlay extends View {
         }
         c.drawText(t1 + "  —  " + t2, x, barY - Ui.dpf(9), tTime);
 
-        // V10.27：接下来（小字）在下，当前节目（大字）在上，间距加大
+        // V10.28：当前节目与接下来信息间距参考首页，紧凑排布
         String next = a.nextLine(ch.key);
-        float nextBottom = barY - Ui.dpf(30);
+        float nextBottom = barY - Ui.dpf(24);
         c.drawText(Ui.cut(next, tNext, W - Ui.dpf(56)), x, nextBottom, tNext);
 
         String title = p == null ? (a.isBuffering() ? "正在连接…" : "精彩节目") : p.title;
-        float titleBottom = nextBottom - Ui.dpf(38);
+        float titleBottom = nextBottom - Ui.dpf(24);
         c.drawText(Ui.cut(title, tProg, W - Ui.dpf(56)), x, titleBottom, tProg);
 
-        // ---------- 频道行：台标在上一行 + 频道名 + 线路/清晰度标签 ----------
-        float chanBottom = titleBottom - Ui.dpf(34);
-        boolean logoShown = false;
-        if (Prefs.showLogo()) {
-            android.graphics.Bitmap bm = LogoRepo.get(ch, new LogoRepo.Cb() {
-                public void onLogo(String key, android.graphics.Bitmap b) { invalidate(); }
-            });
-            if (bm != null) {
-                float lw = Ui.dpf(46), lh = Ui.dpf(32);
-                android.graphics.RectF dst = new android.graphics.RectF(
-                        x, chanBottom - Ui.dpf(50), x + lw, chanBottom - Ui.dpf(50) + lh);
-                c.drawBitmap(bm, null, dst, null);
-                logoShown = true;
-            }
-        }
-        if (!logoShown && Prefs.colorful()) {
-            pLogo.setColor(ch.color);
-            Ui.rr(c, x, chanBottom - Ui.dpf(44), x + Ui.dpf(20), chanBottom - Ui.dpf(26),
-                    Ui.dpf(4), pLogo);
-        }
-
+        // V10.28：取消频道名上方的台标/logo，只保留频道名 + 线路/清晰度标签
+        float chanBottom = titleBottom - Ui.dpf(30);
         float chanX = x;
         c.drawText(ch.name, chanX, chanBottom, tChan);
         chL = chanX - Ui.dpf(3); chT = chanBottom - Ui.dpf(20);

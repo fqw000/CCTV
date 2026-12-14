@@ -45,7 +45,8 @@ final class MsgView extends View {
         float w = Math.max(Ui.dpf(220), Math.min(maxW, tMsg.measureText(text) + Ui.dpf(70)));
         float h = Ui.dpf(40);
         float x = (getWidth() - w) / 2f;
-        float y = Ui.dpf(64);
+        // V10.28：即时消息由顶部改到底部显示，避免遮挡画面上方 LIVE/台标。
+        float y = getHeight() - Ui.dpf(64) - h;
         Ui.rr(c, x, y, x + w, y + h, h / 2f, pBg);
         Ui.rr(c, x, y, x + w, y + h, h / 2f, pStroke);
         c.drawCircle(x + Ui.dpf(17), y + h / 2f, Ui.dpf(4), pAccent);

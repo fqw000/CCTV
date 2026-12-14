@@ -40,7 +40,7 @@ final class GuideScreen extends Screen {
     private final Paint pLogo = Ui.fill(0xFFFFFFFF);
     private final Paint pScrimEdge = Ui.fill(0xE60B0B0C);
 
-    private final Paint tTitle = Ui.text(28f, Ui.TEXT, true);
+    private final Paint tTitle = Ui.text(28f, Ui.ACCENT, true);   // V10.28：主题橙，与直播频道/设置一致
     private final Paint tSub = Ui.text(11.5f, Ui.TEXT3, false);
     private final Paint tTick = Ui.text(10f, Ui.TEXT3, false);
     private final Paint tTag = Ui.text(10.5f, Ui.TEXT, true);
@@ -85,6 +85,13 @@ final class GuideScreen extends Screen {
     @Override
     void onEpg(String channel) {
         loaded = true;
+        // V10.28：从播放页呼出时，EPG 是异步到达的。数据到位后把焦点重新
+        // 落到当前频道的「正在播出」节目，避免停留在 index 0。
+        if (fromPlayer && focusRow >= 0 && focusRow < Channels.ALL.size()
+                && Channels.ALL.get(focusRow).key.equals(channel)) {
+            focusProg = progIndexAt(focusRow, now());
+            ensureVisible();
+        }
         invalidate();
     }
 
@@ -92,12 +99,13 @@ final class GuideScreen extends Screen {
 
     private float x0() { return Ui.contentX(); }
     private float chW() { return Ui.dpf(116); }
-    private float rowH() { return Ui.dpf(44); }
+    private float rowH() { return Ui.dpf(40); }   // V10.28：40dp，面板内多显示约 2 行填满底部
     private float gridX() { return x0() + chW(); }
     private float gridW() { return getWidth() - gridX() - Ui.dpf(24); }
-    private float panelTop() { return getHeight() * 0.28f; }
+    private float panelTop() { return getHeight() * 0.30f; }   // V10.28：与直播频道/设置浮层顶部对齐
     private float top() { return panelTop() + Ui.dpf(56); }
-    private int rowsVisible() { return Math.max(1, (int) Math.floor((getHeight() - Ui.dpf(30) - top()) / rowH())); }
+    /** V10.28：行数按面板可用高度算满，底部仅留 4dp，消除大片空白。 */
+    private int rowsVisible() { return Math.max(1, (int) Math.floor((getHeight() - top() - Ui.dpf(4)) / rowH())); }
     private float pxPerMin() { return gridW() / WINDOW_MIN; }
 
     private float xOf(long sec) {
@@ -216,8 +224,13 @@ final class GuideScreen extends Screen {
         Ui.rr(c, x, ly, x + lw, ly + lh, Ui.dpf(6), pLogo);
         Ui.textCenter(c, String.valueOf(ch.no), x + lw / 2f, ly + lh / 2f, tNum);
 
-        Ui.textLeft(c, ch.tag, x + lw + Ui.dpf(8), y + rh / 2f - Ui.dpf(4), tTag);
-        Ui.textLeft(c, ch.cat, x + lw + Ui.dpf(8), y + rh / 2f + Ui.dpf(9), tCat);
+        // V10.28：左列始终显示频道名称（无 EPG 的频道也要能看到是谁），
+        // tag 为空时回退到 name；分类作为副行。节目信息区仍由 drawRowPrograms 留空。
+        String title = (ch.tag != null && ch.tag.length() > 0) ? ch.tag : ch.name;
+        float textX = x + lw + Ui.dpf(8);
+        float textW = chW() - lw - Ui.dpf(12);
+        Ui.textLeft(c, Ui.cut(title, tTag, textW), textX, y + rh / 2f - Ui.dpf(4), tTag);
+        Ui.textLeft(c, Ui.cut(ch.cat == null ? "" : ch.cat, tCat, textW), textX, y + rh / 2f + Ui.dpf(9), tCat);
     }
 
     private void drawRowPrograms(Canvas c, int r, float y, float rh, float gx, float gw) {

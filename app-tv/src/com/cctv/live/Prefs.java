@@ -45,11 +45,14 @@ final class Prefs {
         return next;
     }
 
-    /** 0 = BK 优先 / H5E 兜底；1 = 仅官网 H5E。旧 2/3 归一化。 */
+    /** 0 = BK 优先 / H5E 兜底；1 = 仅官网 H5E。旧 2/3 归一化到合法值。
+     *  V10.28 修复：旧代码把合法值 1 也归一化成 0，导致「仅官网」选了不生效、
+     *  再点无反应。现在保留 0/1，只把遗留的 2→1、3→0。 */
     static int lineMode() {
         int v = sp.getInt("line_mode", 0);
         if (v == 2) { v = 1; sp.edit().putInt("line_mode", v).apply(); }
-        else if (v == 1 || v == 3) { v = 0; sp.edit().putInt("line_mode", v).apply(); }
+        else if (v == 3) { v = 0; sp.edit().putInt("line_mode", v).apply(); }
+        if (v != 0 && v != 1) v = 0;
         return v;
     }
     static void lineMode(int v) { sp.edit().putInt("line_mode", v >= 1 ? 1 : 0).apply(); }

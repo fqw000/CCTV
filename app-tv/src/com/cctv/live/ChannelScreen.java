@@ -20,6 +20,8 @@ final class ChannelScreen extends Screen {
     private boolean chipsFocus = false;
     private List<Channels.Ch> list = new ArrayList<Channels.Ch>();
     private boolean[] favs;
+    /** V10.28：作为播放页右键呼出的频道列表浮层（复用首页同一 HUD）。 */
+    private boolean overlayMode = false;
 
     private final Paint pCard = Ui.fill(0x0FFFFFFF);
     private final Paint pCardF = Ui.fill(0x26FFFFFF);
@@ -32,12 +34,11 @@ final class ChannelScreen extends Screen {
     private final Paint pAccentDim = Ui.fill(0x59FF3800);
     private final Paint pLiveDot = Ui.fill(0xFFFF5A4D);
 
-    private final Paint tTitle = Ui.text(28f, Ui.TEXT, true);
+    private final Paint tTitle = Ui.text(28f, Ui.ACCENT, true);
     private final Paint tSub = Ui.text(11.5f, Ui.TEXT3, false);
     private final Paint tChip = Ui.text(11.5f, Ui.TEXT2, false);
     private final Paint tChipOn = Ui.text(11.5f, 0xFF0A0A0B, true);
     private final Paint tNum = Ui.text(27f, Ui.TEXT, true);
-    private final Paint tWmk = Ui.text(8.5f, 0x66FFFFFF, true);
     private final Paint tName = Ui.text(11.5f, Ui.TEXT, true);
     private final Paint tProg = Ui.text(9f, 0xFF9E9EA3, false);
     private final Paint tBadge = Ui.text(8.5f, 0xFFFFB4A3, true);
@@ -65,6 +66,28 @@ final class ChannelScreen extends Screen {
         return -1;
     }
 
+    /** V10.28：播放页右键呼出——复用本 HUD，焦点落在「全部」分组的当前频道。 */
+    void onEnterAsPicker() {
+        overlayMode = true;
+        favs = Prefs.favs();
+        int all = 0;
+        for (int i = 0; i < Channels.CATS.length; i++)
+            if (Channels.CAT_ALL.equals(Channels.CATS[i])) { all = i; break; }
+        catIndex = all;
+        chipEntry = all;
+        rebuild(false);
+        // 焦点直接落在网格中的当前频道，不再停留在分组胶囊
+        chipsFocus = false;
+        int idx = listIndexOf(act.playingChannel().key);
+        if (idx >= 0) { focusRow = idx / COLS; focusCol = idx % COLS; }
+        else { focusRow = 0; focusCol = 0; }
+        offsetRow = Math.max(0, focusRow - visibleRows() + 1);
+        prefetchVisible();
+        invalidate();
+    }
+
+    void onExitPicker() { overlayMode = false; }
+
     private void rebuild(boolean keepFocus) {
         String cat = Channels.CATS[catIndex];
         list = Channels.filter(cat, favs);
@@ -83,11 +106,14 @@ final class ChannelScreen extends Screen {
      * 避免 1080P 上浮层只占 2 行、上方空出一大片。
      */
     private static final float CARD_H = 90f, GAP_Y = 10f;
-    private static final float CHIP_TOP = 14f, CHIP_H = 26f, GAP_CHIP = 12f, PAD_BOTTOM = 16f;
+    // V10.28：标题行移入浮层内部，与电视指南/设置一致（标题位置统一）。
+    // 标题 28sp 从 +10 起、字高约 34dp（底部约 +44dp），留 10dp 间距 → 胶囊从 +54 起，不再与标题重叠。
+    private static final float TITLE_H = 54f;
+    private static final float CHIP_TOP = 6f, CHIP_H = 26f, GAP_CHIP = 12f, PAD_BOTTOM = 16f;
     private static final float TOP_LIMIT = 104f;
 
     private float sheetFixed() {
-        return Ui.dpf(CHIP_TOP + CHIP_H + GAP_CHIP + PAD_BOTTOM);
+        return Ui.dpf(TITLE_H + CHIP_TOP + CHIP_H + GAP_CHIP + PAD_BOTTOM);
     }
 
     private int visibleRows() {
@@ -115,23 +141,24 @@ final class ChannelScreen extends Screen {
         float W = getWidth(), H = getHeight();
         float x0 = Ui.contentX();
 
-        // V10.27：标题贴在 HUD 左上方，不再遮挡画面 logo；HUD 贴底且下边框无圆角
+        // V10.28：标题统一画在浮层内部左上角（与电视指南/设置一致），贴底无下圆角
         float sheetX = Ui.contentX() - Ui.dpf(6), sheetW = W - sheetX - Ui.dpf(20);
         float sh = sheetH(), sheetY = H - sh;
-        Ui.drawTextBottom(c, "直播频道", sheetX + Ui.dpf(20), sheetY - Ui.dpf(8), tTitle);
-        String count = list.size() + " 路";
-        c.drawText(count, sheetX + sheetW - Ui.dpf(20) - tSub.measureText(count),
-                sheetY - Ui.dpf(12), tSub);
-
         Ui.rr(c, sheetX, sheetY, sheetX + sheetW, sheetY + sh, Ui.dpf(15), pSheet);
         Ui.rr(c, sheetX, sheetY, sheetX + sheetW, sheetY + sh, Ui.dpf(15), pSheetStroke);
         c.drawRect(sheetX, H - Ui.dpf(15), sheetX + sheetW, H, pSheet);
+
+        // 标题（浮层内部左上角，橙色）
+        Ui.drawTextTop(c, "直播频道", sheetX + Ui.dpf(20), sheetY + Ui.dpf(10), tTitle);
+        String count = list.size() + " 路";
+        c.drawText(count, sheetX + sheetW - Ui.dpf(20) - tSub.measureText(count),
+                sheetY + Ui.dpf(22), tSub);
 
         float pad = Ui.dpf(20);
         float gridX = sheetX + pad, gridW = sheetW - pad * 2;
 
         // 分类胶囊
-        float chipY = sheetY + Ui.dpf(14), chipH = Ui.dpf(26), cx = gridX;
+        float chipY = sheetY + Ui.dpf(TITLE_H), chipH = Ui.dpf(26), cx = gridX;
         for (int i = 0; i < Channels.CATS.length; i++) {
             String label = Channels.CATS[i];
             Paint tp = i == catIndex ? tChipOn : tChip;
@@ -147,7 +174,7 @@ final class ChannelScreen extends Screen {
         }
 
         if (list.isEmpty()) {
-            Ui.textCenter(c, "这个分类还没有频道 · 按 菜单键 收藏当前频道", W / 2f, sheetY + sh / 2f,
+            Ui.textCenter(c, "这个分类还没有频道", W / 2f, sheetY + sh / 2f,
                     Ui.text(12f, Ui.TEXT3, false));
             return;
         }
@@ -193,26 +220,7 @@ final class ChannelScreen extends Screen {
         tNum.setColor(Prefs.colorful() ? ch.color : 0xFFCFCFD4);
         Ui.textLeft(c, String.valueOf(ch.no), x + Ui.dpf(12), y + Ui.dpf(27), tNum);
 
-        // V10.27：台标开关；自定义源优先 tvg-logo，内置频道匹配官方 200 条
-        boolean logoShown = false;
-        if (Prefs.showLogo()) {
-            android.graphics.Bitmap bm = LogoRepo.get(ch, new LogoRepo.Cb() {
-                public void onLogo(String key, android.graphics.Bitmap b) { invalidate(); }
-            });
-            if (bm != null) {
-                float lw = Ui.dpf(34), lh = Ui.dpf(20);
-                android.graphics.RectF dst = new android.graphics.RectF(
-                        x + w - lw - Ui.dpf(10), y + Ui.dpf(6),
-                        x + w - Ui.dpf(10), y + Ui.dpf(6) + lh);
-                c.drawBitmap(bm, null, dst, null);
-                logoShown = true;
-            }
-        }
-        if (!logoShown) {
-            String wmk = "CCTV";
-            c.drawText(wmk, x + w - Ui.dpf(10) - tWmk.measureText(wmk), y + Ui.dpf(18), tWmk);
-        }
-
+        // V10.28：取消频道列表台标/水印，卡片右上角留空，只保留频道号与名称。
         Ui.textLeft(c, ch.name, x + Ui.dpf(12), y + h - Ui.dpf(30), tName);
 
         String prog = act.nowTitle(ch.key);
@@ -253,7 +261,7 @@ final class ChannelScreen extends Screen {
                     return true;
                 case KeyEvent.KEYCODE_DPAD_UP:
                 case KeyEvent.KEYCODE_BACK:
-                    act.goHome();
+                    if (overlayMode) act.closeChannelSheet(); else act.goHome();
                     return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
@@ -273,7 +281,10 @@ final class ChannelScreen extends Screen {
 
         if (n == 0) {
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP) { chipsFocus = true; invalidate(); return true; }
-            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_BACK) { act.goHome(); return true; }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_BACK) {
+                if (overlayMode) act.closeChannelSheet(); else act.goHome();
+                return true;
+            }
             return false;
         }
 
@@ -313,10 +324,11 @@ final class ChannelScreen extends Screen {
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                // 换到焦点所在频道再进入全屏（焦点逗留预览可能还没触发）
+                // 换到焦点所在频道（焦点逗留预览可能还没触发）
                 int ci = focusRow * COLS + focusCol;
                 if (ci >= 0 && ci < list.size()) act.commitChannel(list.get(ci));
-                act.enterPlayer();
+                if (overlayMode) act.closeChannelSheet();   // 从播放页呼出：选台后原路回播放器
+                else act.enterPlayer();
                 return true;
             case KeyEvent.KEYCODE_MENU:
                 toggleFav();

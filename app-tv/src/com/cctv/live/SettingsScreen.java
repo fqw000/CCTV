@@ -29,7 +29,8 @@ final class SettingsScreen extends Screen {
     private static final int A_PREVIEW = 1, A_COLOR = 2, A_QUALITY = 3, A_REFRESH = 4,
             A_RECONNECT = 5, A_SOFT = 6, A_EPG_MANAGE = 7, A_PL_MANAGE = 8,
             A_UA = 9, A_KEYS = 10, A_LINE = 11, A_KEYSOUND = 12, A_DEBUG = 13,
-            A_LOGO = 14, A_CLEAR = 15, A_TMDB = 16, A_PROXY = 17, A_ADV = 18;
+            A_LOGO = 14, A_CLEAR = 15, A_TMDB = 16, A_PROXY = 17, A_ADV = 18,
+            A_VERSION = 19;
 
     private final List<Item> items = new ArrayList<Item>();
     private final List<Integer> focusables = new ArrayList<Integer>();
@@ -50,8 +51,8 @@ final class SettingsScreen extends Screen {
     private final Paint pChevron = Ui.stroke(0xFF8E8E93, Ui.dpf(1.4f));
     private final Paint pAccent = Ui.fill(Ui.ACCENT);
 
-    private final Paint tH1 = Ui.text(24f, Ui.TEXT, true);
-    private final Paint tH2 = Ui.text(19f, Ui.TEXT, true);
+    private final Paint tH1 = Ui.text(28f, Ui.ACCENT, true);   // V10.28：主标题统一橙色 28sp
+    private final Paint tH2 = Ui.text(19f, Ui.ACCENT, true);   // 二级标题同主题橙
     private final Paint tSec = Ui.text(10f, Ui.ACCENT, true);
     private final Paint tRow = Ui.text(12.5f, Ui.TEXT, false);
     private final Paint tRowF = Ui.text(12.5f, 0xFF0A0A0B, true);
@@ -77,7 +78,6 @@ final class SettingsScreen extends Screen {
 
         head("界面");
         row("焦点预热", "焦点停留即预取线路，默认开启", TOGGLE, A_PREVIEW);
-        row("频道列表显示台标", "使用 tvg-logo 或内置官方台标", TOGGLE, A_LOGO);
         row("彩色元素", "关闭后统一灰度", TOGGLE, A_COLOR);
         row("按键音", "使用系统按键音，默认开启", TOGGLE, A_KEYSOUND);
 
@@ -105,6 +105,13 @@ final class SettingsScreen extends Screen {
 
         head("帮助与关于");
         row("按键功能说明", "遥控器 / 触摸操作一览", ACTION, A_KEYS);
+        row("版本信息", "CCTV Live 版本号与构建信息", VALUE, A_VERSION).value = appVersion();
+    }
+
+    private String appVersion() {
+        try {
+            return act.getPackageManager().getPackageInfo(act.getPackageName(), 0).versionName;
+        } catch (Exception e) { return "unknown"; }
     }
 
     private void head(String title) {
@@ -120,8 +127,11 @@ final class SettingsScreen extends Screen {
         return it;
     }
 
+    /** 列表可用区顶部：标题（panelTop+10 起、约 34dp 高）下方留 10dp 间距。 */
+    private float listTop() { return panelTop() + Ui.dpf(54); }
+
     private void layout() {
-        float y = Ui.dpf(74);
+        float y = listTop();
         for (int i = 0; i < items.size(); i++) {
             Item it = items.get(i);
             if (it.kind == HEADER) { y += Ui.dpf(2); it.y = y; y += Ui.dpf(16); }
@@ -129,7 +139,7 @@ final class SettingsScreen extends Screen {
         }
     }
 
-    private float panelTop() { return Ui.dpf(36); }
+    private float panelTop() { return getHeight() * 0.30f; }   // V10.28：与电视指南/直播频道浮层顶部对齐
 
     @Override
     protected void onDraw(Canvas c) {
@@ -143,7 +153,7 @@ final class SettingsScreen extends Screen {
         if (mode == M_EPG) { drawSources(c, true); return; }
         if (mode == M_PL) { drawSources(c, false); return; }
         if (mode == M_PL_EDIT) { drawPlEdit(c); return; }
-        if (mode == M_UA) { drawTextPage(c, "全局 User Agent", Sources.globalUa(), "确定 编辑 · 返回 上级"); return; }
+        if (mode == M_UA) { drawTextPage(c, "全局 User Agent", Sources.globalUa(), true); return; }
         if (mode == M_KEYS) { drawKeys(c); return; }
         if (mode == M_ADV) { drawAdv(c); return; }
 
@@ -158,7 +168,7 @@ final class SettingsScreen extends Screen {
         for (int i = 0; i < items.size(); i++) {
             Item it = items.get(i);
             float y = it.y - scroll;
-            if (y < panelTop() + Ui.dpf(34) || y > H - Ui.dpf(10)) continue;
+            if (y < listTop() || y > H - Ui.dpf(10)) continue;
             if (it.kind == HEADER) { c.drawText(it.title, x0, y + Ui.dpf(12), tSec); continue; }
 
             boolean f = hasFocus() && i == focusedItem;
@@ -190,11 +200,7 @@ final class SettingsScreen extends Screen {
             }
             // ACTION 项没有二级菜单，不画 >
         }
-        try {
-            String ver = act.getPackageManager().getPackageInfo(act.getPackageName(), 0).versionName;
-            String s = "V" + ver + " @//wangqifei.eu.org/";
-            c.drawText(s, x0 + w - tBody.measureText(s), H - Ui.dpf(8), tBody);
-        } catch (Exception ignore) {}
+        // V10.28：版本信息已从水印改为「帮助与关于 - 版本信息」行，此处不再绘制水印。
     }
 
     private boolean toggleOn(int a) {
@@ -248,9 +254,7 @@ final class SettingsScreen extends Screen {
         Ui.rr(c, x0, y, x0 + w, y + Ui.dpf(42), Ui.dpf(8), addF ? pRowF : pRow);
         Ui.textCenter(c, "+ 添加" + (epg ? "电视指南" : "播放列表"), x0 + w / 2f, y + Ui.dpf(21),
                 addF ? tRowF : tRow);
-        Ui.drawTextTop(c, epg ? "确定 生效 · 信息 编辑 · 菜单 删除 · 返回 上级"
-                : "确定 生效 · 信息 编辑详情/请求头 · 菜单 删除 · 返回 上级",
-                x0, H - Ui.dpf(20), tBody);
+        // V10.28：不再显示按键操作说明。
     }
 
     private int sourceCount(boolean epg) {
@@ -283,11 +287,11 @@ final class SettingsScreen extends Screen {
             c.drawText(Ui.cut(v, dp, w - Ui.dpf(160)), x0 + Ui.dpf(14), y + Ui.dpf(37), dp);
             y += Ui.dpf(54);
         }
-        Ui.drawTextTop(c, "Header 格式：Name: Value，多条用 | 分隔 · 确定 编辑 · 返回 上级",
-                x0, H - Ui.dpf(20), tBody);
+        Ui.drawTextTop(c, "Header 格式：Name: Value，多条用 | 分隔", x0, H - Ui.dpf(20), tBody);
     }
 
-    private void drawTextPage(Canvas c, String title, String value, String hint) {
+    /** V10.28：文本详情页；showReset=true 时提供「恢复默认」可焦点按钮（全局 UA）。 */
+    private void drawTextPage(Canvas c, String title, String value, boolean showReset) {
         float W = getWidth(), H = getHeight();
         float x0 = Ui.contentX(), w = Math.min(Ui.dpf(820), W - x0 - Ui.dpf(20));
         Ui.drawTextTop(c, title, x0, panelTop() + Ui.dpf(10), tH2);
@@ -295,7 +299,14 @@ final class SettingsScreen extends Screen {
         String[] lines = Ui.wrap(value, tBody, w - Ui.dpf(28), 3);
         for (int i = 0; i < lines.length; i++)
             c.drawText(lines[i], x0 + Ui.dpf(14), panelTop() + Ui.dpf(72) + i * Ui.lineHeight(tBody), tBody);
-        Ui.drawTextTop(c, hint, x0, H - Ui.dpf(20), tBody);
+
+        if (showReset) {
+            boolean on = hasFocus() && sel == 1;
+            float by = panelTop() + Ui.dpf(146);
+            Ui.rr(c, x0, by, x0 + Ui.dpf(160), by + Ui.dpf(40), Ui.dpf(8), on ? pRowF : pRow);
+            Ui.textCenter(c, "恢复默认", x0 + Ui.dpf(80), by + Ui.dpf(20),
+                    on ? tRowF : tRow);
+        }
     }
 
     private void drawAdv(Canvas c) {
@@ -314,13 +325,14 @@ final class SettingsScreen extends Screen {
             c.drawText(Ui.cut(v, dp, w - Ui.dpf(160)), x0 + Ui.dpf(14), y + Ui.dpf(37), dp);
             y += Ui.dpf(54);
         }
-        Ui.drawTextTop(c, "raw 代理用于 raw.githubusercontent.com 地址，可留空 · 确定 编辑 · 返回 上级",
-                x0, H - Ui.dpf(20), tBody);
+        Ui.drawTextTop(c, "raw 代理用于 raw.githubusercontent.com 地址，可留空", x0, H - Ui.dpf(20), tBody);
     }
 
     private void drawKeys(Canvas c) {
         float W = getWidth(), H = getHeight();
-        float x0 = Ui.contentX(), w = Math.min(Ui.dpf(900), W - x0 - Ui.dpf(20));
+        // 与主面板坐标系对齐：px=contentX-6, pw=min(820, ...)，子区 x0=px+18, w=pw-36
+        float px = Ui.contentX() - Ui.dpf(6), pw = Math.min(Ui.dpf(820), W - px - Ui.dpf(20));
+        float x0 = px + Ui.dpf(18), w = pw - Ui.dpf(36);
         Ui.drawTextTop(c, "按键功能说明", x0, panelTop() + Ui.dpf(10), tH2);
         String[][] groups = {
                 {"首页", "左右 选择 · 确定 进入 · 上下 换台 · 返回 二次确认退出"},
@@ -332,20 +344,35 @@ final class SettingsScreen extends Screen {
                 {"设置", "上下 选择 · 确定 进入/切换 · 返回 逐层返回上级"},
                 {"手机触摸", "滑动 = 方向键 · 轻点 = 确定；横竖屏自适应"}
         };
-        float y = panelTop() + Ui.dpf(48);
+        // V10.28：标签宽度随文字自适应、正文裁切到剩余宽度、卡片高度按行数算，
+        // 解决「文字溢出标签、内部背景溢出父面板」。
+        Paint tKeyTag = Ui.text(9.5f, 0xFF0A0A0B, true);
+        float y = panelTop() + Ui.dpf(46);
+        float bottomLimit = H - Ui.dpf(14);
         for (String[] g : groups) {
-            if (y > H - Ui.dpf(44)) break;
-            Ui.rr(c, x0, y, x0 + w, y + Ui.dpf(52), Ui.dpf(8), pRow);
-            Ui.rr(c, x0 + Ui.dpf(10), y + Ui.dpf(8), x0 + Ui.dpf(82), y + Ui.dpf(30),
-                    Ui.dpf(6), pAccent);
-            Ui.textCenter(c, g[0], x0 + Ui.dpf(46), y + Ui.dpf(19),
-                    Ui.text(10f, 0xFF0A0A0B, true));
             String[] lines = g[1].split("\\n");
-            for (int i = 0; i < lines.length && i < 2; i++)
-                c.drawText(lines[i], x0 + Ui.dpf(92), y + Ui.dpf(20 + i * 14), tBody);
-            y += Ui.dpf(57);
+            int lineN = Math.min(2, lines.length);
+            float cardH = Ui.dpf(12 + 15 * lineN + 10);
+            if (y + cardH > bottomLimit) break;
+            Ui.rr(c, x0, y, x0 + w, y + cardH, Ui.dpf(8), pRow);
+
+            // 标签：宽度按文字度量，最多占卡片 34%
+            float maxTagW = w * 0.34f;
+            String tagText = Ui.cut(g[0], tKeyTag, maxTagW - Ui.dpf(12));
+            float tagW = Math.min(maxTagW, tKeyTag.measureText(tagText) + Ui.dpf(14));
+            Ui.rr(c, x0 + Ui.dpf(10), y + Ui.dpf(9), x0 + Ui.dpf(10) + tagW,
+                    y + Ui.dpf(9) + Ui.dpf(19), Ui.dpf(6), pAccent);
+            Ui.textCenter(c, tagText, x0 + Ui.dpf(10) + tagW / 2f,
+                    y + Ui.dpf(9) + Ui.dpf(9.5f), tKeyTag);
+
+            // 正文：从标签右侧 + 间距开始，裁切到卡片右边界内
+            float textX = x0 + Ui.dpf(10) + tagW + Ui.dpf(10);
+            float textW = x0 + w - Ui.dpf(12) - textX;
+            for (int i = 0; i < lineN; i++)
+                c.drawText(Ui.cut(lines[i], tBody, textW), textX,
+                        y + Ui.dpf(15 + i * 15), tBody);
+            y += cardH + Ui.dpf(5);
         }
-        Ui.drawTextTop(c, "返回 逐级退回 · 遥控器与触摸操作等效", x0, H - Ui.dpf(20), tBody);
     }
 
     private void ensureVisible() {
@@ -355,7 +382,7 @@ final class SettingsScreen extends Screen {
         Item it = items.get(focusables.get(focusIdx));
         float H = getHeight();
         float top = it.y - scroll, bottom = top + Ui.dpf(34);
-        if (top < panelTop() + Ui.dpf(34)) scroll -= (panelTop() + Ui.dpf(34) - top);
+        if (top < listTop()) scroll -= (listTop() - top);
         if (bottom > H - Ui.dpf(24)) scroll += (bottom - (H - Ui.dpf(24)));
         if (scroll < 0) scroll = 0;
     }
@@ -374,13 +401,16 @@ final class SettingsScreen extends Screen {
         }
         if (mode == M_KEYS || mode == M_UA || mode == M_ADV) {
             if (mode == M_KEYS) return true;
+            int n = mode == M_ADV ? 3 : mode == M_UA ? 2 : 1;
             if (isConfirm(keyCode)) {
-                if (mode == M_UA) editGlobalUa(); else editAdv(sel);
+                if (mode == M_UA) {
+                    if (sel == 1) {
+                        Sources.globalUa("");
+                        toast("User Agent 已恢复默认");
+                    } else editGlobalUa();
+                } else editAdv(sel);
             } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) sel = Math.max(0, sel - 1);
-            else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                int n = mode == M_ADV ? 3 : 1;
-                sel = Math.min(n - 1, sel + 1);
-            }
+            else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) sel = Math.min(n - 1, sel + 1);
             invalidate(); return true;
         }
         if (mode == M_PL_EDIT) {
@@ -434,40 +464,54 @@ final class SettingsScreen extends Screen {
 
     private void activateSource(boolean epg, final int i) {
         if (epg) {
-            Sources.epgSel(i);
-            EpgRepo.clear();
-            toast("电视指南 → " + Sources.epgSources().get(i).name);
-            act.refreshEpg();
+            activateEpgValidated(i);
         } else {
             Sources.plSel(i);
             toast("正在切换播放列表…");
             act.applyPlaylistChange();
+            invalidate();
         }
     }
 
+    /** V10.28：选中 EPG 后先临时切源并验证，拉到有效节目单才清缓存生效；
+     *  失败则回滚到原来源，绝不「负更新」（不覆盖当前可用数据）。 */
+    private void activateEpgValidated(final int target) {
+        final int old = Sources.epgSel();
+        Sources.epgSel(target);
+        toast("正在验证节目单…");
+        EpgRepo.probe(new EpgRepo.ProbeCb() {
+            public void onResult(boolean ok) {
+                if (ok) {
+                    EpgRepo.clear();
+                    toast("电视指南已生效 · " + Sources.epgSources().get(target).name);
+                    act.refreshEpg();
+                } else {
+                    Sources.epgSel(old);
+                    toast("节目单无效，已保留原来源");
+                }
+                invalidate();
+            }
+        });
+    }
+
     private void addSource(final boolean epg) {
-        act.promptInput(epg ? "电视指南名称" : "播放列表名称", "", new InputScreen.Cb() {
-            public void onDone(final String name) {
-                act.promptInput(epg ? "电视指南 URL" : "播放列表 URL (m3u)",
-                        epg ? "https://" : "https://", new InputScreen.Cb() {
-                    public void onDone(String url) {
-                        if (epg) {
-                            List<Sources.EpgSource> l = Sources.epgSources();
-                            l.add(new Sources.EpgSource(name, url, false));
-                            Sources.saveEpgSources(l);
-                            Sources.epgSel(l.size() - 1);
-                            EpgRepo.clear(); act.refreshEpg();
-                        } else {
-                            List<Sources.Playlist> l = Sources.playlists();
-                            l.add(new Sources.Playlist(name, url, false));
-                            Sources.savePlaylists(l);
-                            Sources.plSel(l.size() - 1);
-                            act.applyPlaylistChange();
-                        }
-                        toast("已添加并生效"); invalidate();
-                    }
-                    public void onCancel() {}
-                });
+        // V10.28：名称 + URL 合并到同一弹窗（参考 UHF），不再分两次弹窗。
+        act.promptPair(epg ? "添加电视指南" : "添加播放列表", "", "https://",
+                new InputScreen.Cb2() {
+            public void onDone(String name, String url) {
+                if (epg) {
+                    List<Sources.EpgSource> l = Sources.epgSources();
+                    l.add(new Sources.EpgSource(name, url, false));
+                    Sources.saveEpgSources(l);
+                    activateEpgValidated(l.size() - 1);
+                } else {
+                    List<Sources.Playlist> l = Sources.playlists();
+                    l.add(new Sources.Playlist(name, url, false));
+                    Sources.savePlaylists(l);
+                    Sources.plSel(l.size() - 1);
+                    act.applyPlaylistChange();
+                }
+                toast("已添加并生效"); invalidate();
             }
             public void onCancel() {}
         });
@@ -492,17 +536,14 @@ final class SettingsScreen extends Screen {
     private void editEpg(final int i) {
         final List<Sources.EpgSource> l = Sources.epgSources();
         final Sources.EpgSource s = l.get(i);
-        act.promptInput("电视指南名称", s.name, new InputScreen.Cb() {
-            public void onDone(final String name) {
-                act.promptInput("电视指南 URL", s.url, new InputScreen.Cb() {
-                    public void onDone(String url) {
-                        s.name = name; s.url = url;
-                        Sources.saveEpgSources(l);
-                        EpgRepo.clear(); act.refreshEpg();
-                        toast("已保存并生效"); invalidate();
-                    }
-                    public void onCancel() {}
-                });
+        act.promptPair("编辑电视指南", s.name, s.url, new InputScreen.Cb2() {
+            public void onDone(String name, String url) {
+                s.name = name; s.url = url;
+                Sources.saveEpgSources(l);
+                invalidate();
+                // 编辑后按「验证有效才生效」的语义处理
+                if (Sources.epgSel() == i) activateEpgValidated(i);
+                else toast("已保存");
             }
             public void onCancel() {}
         });
@@ -514,7 +555,8 @@ final class SettingsScreen extends Screen {
         String[] titles = {"名称", "URL", "User-Agent", "Referer", "自定义 Header"};
         String init = which == 0 ? p.name : which == 1 ? p.url
                 : which == 2 ? p.ua : which == 3 ? p.referer : p.headers;
-        act.promptInput(titles[which], init, new InputScreen.Cb() {
+        String vtype = which == 0 ? "name" : which == 1 ? "url" : "text";
+        act.promptInput(titles[which], init, vtype, new InputScreen.Cb() {
             public void onDone(String v) {
                 if (which == 0) p.name = v;
                 else if (which == 1) p.url = v;
@@ -522,6 +564,8 @@ final class SettingsScreen extends Screen {
                 else if (which == 3) p.referer = v;
                 else p.headers = v;
                 Sources.savePlaylists(l);
+                // URL 变更且该列表正在使用 → 立即生效
+                if (which == 1 && Sources.plSel() == editingIndex) act.applyPlaylistChange();
                 toast("已保存"); invalidate();
             }
             public void onCancel() {}
@@ -529,7 +573,7 @@ final class SettingsScreen extends Screen {
     }
 
     private void editGlobalUa() {
-        act.promptInput("全局 User Agent", Sources.globalUa(), new InputScreen.Cb() {
+        act.promptInput("全局 User Agent", Sources.globalUa(), "ua", new InputScreen.Cb() {
             public void onDone(String v) { Sources.globalUa(v); toast("已保存 User Agent"); invalidate(); }
             public void onCancel() {}
         });
@@ -538,7 +582,7 @@ final class SettingsScreen extends Screen {
     private void editAdv(final int i) {
         String[] titles = {"TMDB API Key", "TMDB 代理地址", "raw 代理地址"};
         String init = i == 0 ? Prefs.tmdbKey() : i == 1 ? Prefs.tmdbProxy() : Prefs.rawProxy();
-        act.promptInput(titles[i], init, new InputScreen.Cb() {
+        act.promptInput(titles[i], init, "text", new InputScreen.Cb() {
             public void onDone(String v) {
                 if (i == 0) Prefs.tmdbKey(v);
                 else if (i == 1) Prefs.tmdbProxy(v);
@@ -569,6 +613,7 @@ final class SettingsScreen extends Screen {
             case A_UA: sel = 0; mode = M_UA; break;
             case A_ADV: sel = 0; mode = M_ADV; break;
             case A_KEYS: mode = M_KEYS; break;
+            case A_VERSION: toast("CCTV Live V" + appVersion()); break;
             default: break;
         }
         invalidate();

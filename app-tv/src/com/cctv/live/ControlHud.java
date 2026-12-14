@@ -111,13 +111,13 @@ final class ControlHud extends Screen {
         float py = gy + 2 * (ch + gap);
         boolean on = hasFocus() && focus == i;
         Ui.rr(c, gx, py, gx + w - Ui.dpf(40), py + Ui.dpf(44), Ui.dpf(10), on ? pFocus : pCard);
-        Ui.textLeft(c, "直播进度 · 左右微调 / 长按快进快退", gx + Ui.dpf(12), py + Ui.dpf(14),
+        Ui.textLeft(c, "直播进度", gx + Ui.dpf(12), py + Ui.dpf(14),
                 on ? tLabelOn : tLabel);
         Ui.rr(c, gx + Ui.dpf(12), py + Ui.dpf(30), gx + w - Ui.dpf(52), py + Ui.dpf(33),
                 Ui.dpf(1.5f), on ? Ui.fill(Ui.mix(0xFF3A3A3C, 0xFF0A0A0B, 0.55f)) : pTrack);
         c.drawCircle(gx + (w - Ui.dpf(40)) * 0.72f, py + Ui.dpf(31.5f), Ui.dpf(4), pAccent);
 
-        Ui.textCenter(c, "方向键 移动焦点 · 确定 执行 · 返回 关闭", x + w / 2f, H - Ui.dpf(14), tHint);
+        // V10.28：不再显示按键操作说明。
     }
 
     @Override
@@ -135,20 +135,18 @@ final class ControlHud extends Screen {
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
             if (focus == A_PROGRESS) {
-                boolean fast = (e != null && e.getRepeatCount() > 1)
-                        || System.currentTimeMillis() - downAt > 600;
-                int m = fast ? -10 : -1;
-                downAt = System.currentTimeMillis();
+                // V10.28：点按=回退 1 分钟；长按（连续 repeat）=快退，按 repeat 段递增
+                int rep = e == null ? 0 : e.getRepeatCount();
+                int m = rep > 0 ? -Math.min(60, 2 + rep * 2) : -1;
                 if (cb != null) cb.onSeek(m);
             } else if (focus % COLS > 0) focus--;
             invalidate(); return true;
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
             if (focus == A_PROGRESS) {
-                boolean fast = (e != null && e.getRepeatCount() > 1)
-                        || System.currentTimeMillis() - downAt > 600;
-                int m = fast ? 10 : 1;
-                downAt = System.currentTimeMillis();
+                // V10.28：点按=前进 1 分钟；长按（连续 repeat）=快进，按 repeat 段递增
+                int rep = e == null ? 0 : e.getRepeatCount();
+                int m = rep > 0 ? Math.min(60, 2 + rep * 2) : 1;
                 if (cb != null) cb.onSeek(m);
             } else if (focus % COLS < COLS - 1 && focus + 1 < LABEL.length) focus++;
             invalidate(); return true;
