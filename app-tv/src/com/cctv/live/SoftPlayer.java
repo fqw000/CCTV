@@ -177,6 +177,11 @@ final class SoftPlayer extends FrameLayout {
         try { player.start(); } catch (Throwable ignore) {}
     }
 
+    /** V10.27：暂停＝冻结当前帧，不释放 Surface。 */
+    void pause() {
+        try { if (!released && player.isPlaying()) player.pause(); } catch (Throwable ignore) {}
+    }
+
     void stop() {
         try { player.reset(); } catch (Throwable ignore) {}
         // ijkmp_reset() 内部会释放 native window，下次 setDataSource 必须重新绑定

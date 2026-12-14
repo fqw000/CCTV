@@ -76,7 +76,7 @@ final class EpgRepo {
         List<Program> list = CACHE.get(ch);
         if (list != null) return list;
 
-        list = fromPrefs(ch, d);
+        list = fromPrefs(ch, d, sourceTag());
         if (list != null) {
             CACHE.put(ch, list);
             return list;
@@ -112,7 +112,19 @@ final class EpgRepo {
     static boolean isLoading(String ch) { return LOADING.contains(ch); }
 
     /** 清空内存缓存（设置页“立即刷新”）。 */
-    static void clear() { CACHE.clear(); }
+    static void clear() {
+        CACHE.clear();
+        XmlTv.set("", "", null);
+    }
+
+    /** 当前 EPG 来源标识，作为本地缓存 key 的一部分；切源后旧缓存不会串用。 */
+    private static String sourceTag() {
+        Sources.EpgSource s = Sources.currentEpg();
+        if (s == null || s.url == null) return "cntv";
+        if (s.url.equals(Sources.EPG_CCTV)) return "cntv";
+        if (s.url.equals(Sources.EPG_XMLTV)) return "xmltv";
+        return "x" + Integer.toHexString(Math.abs(s.url.hashCode()));
+    }
 
     /** 当前正在播出的节目（无 EPG 返回 null）。 */
     static Program now(String ch) {
@@ -145,6 +157,7 @@ final class EpgRepo {
     /* ==================== 网络 ==================== */
 
     private static List<Program> fetch(String ch, String d) {
+        if (Sources.isXmltv(Sources.currentEpg())) return fetchXmltv(ch, d);
         try {
             String url = API + "?c=" + ch + "&serviceId=tvcctv&d=" + d + "&t=json";
             Map<String, String> h = new HashMap<String, String>();
@@ -171,7 +184,7 @@ final class EpgRepo {
                 out.add(new Program(s, e, t.length() == 0 ? "节目" : t));
             }
             if (out.isEmpty()) return null;
-            save(ch, d, out);
+            save(ch, d, sourceTag(), out);
             return out;
         } catch (Throwable t) {
             // 只记日志，不覆盖播放链路的错误提示（EPG 挂了不影响看直播）
@@ -181,9 +194,39 @@ final class EpgRepo {
         }
     }
 
+    /** XMLTV 源：整份 e.xml 只拉一次/天，再按 tvg-id / tvg-name / 显示名匹配频道。 */
+    private static List<Program> fetchXmltv(String ch, String d) {
+        Sources.EpgSource src = Sources.currentEpg();
+        String url = Sources.applyRawProxy(src.url);
+        XmlTv.Data data = XmlTv.get(url, d);
+        if (data == null) {
+            if (!XmlTv.beginLoad()) return null;
+            try {
+                Map<String, String> h = new HashMap<String, String>();
+                h.put("User-Agent", Sources.globalUa());
+                String body = Cctv.httpGet(url, h, 25000);
+                if (body == null || body.length() < 100) throw new Exception("XMLTV 为空");
+                data = XmlTv.parse(body);
+                XmlTv.set(url, d, data);
+            } catch (Throwable t) {
+                XmlTv.abortLoad();
+                Diag.log("EPG XMLTV 解析失败: " + t.getClass().getSimpleName()
+                        + (t.getMessage() == null ? "" : " " + t.getMessage()));
+                return null;
+            }
+        }
+        Channels.Ch c = Channels.byKey(ch);
+        String epgId = c == null ? ch : (c.epgId.length() > 0 ? c.epgId : ch);
+        List<Program> out = XmlTv.programsFor(data, epgId,
+                c == null ? "" : c.name, c == null ? "" : c.tag);
+        if (out == null || out.isEmpty()) return null;
+        save(ch, d, sourceTag(), out);
+        return out;
+    }
+
     /* ==================== 本地缓存 ==================== */
 
-    private static void save(String ch, String d, List<Program> list) {
+    private static void save(String ch, String d, String tag, List<Program> list) {
         if (sp == null) return;
         try {
             JSONArray a = new JSONArray();
@@ -195,13 +238,13 @@ final class EpgRepo {
                 o.put("t", p.title);
                 a.put(o);
             }
-            sp.edit().putString("e_" + ch + "_" + d, a.toString()).apply();
+            sp.edit().putString("e_" + tag + "_" + ch + "_" + d, a.toString()).apply();
         } catch (Throwable ignore) {}
     }
 
-    private static List<Program> fromPrefs(String ch, String d) {
+    private static List<Program> fromPrefs(String ch, String d, String tag) {
         if (sp == null) return null;
-        String s = sp.getString("e_" + ch + "_" + d, null);
+        String s = sp.getString("e_" + tag + "_" + ch + "_" + d, null);
         if (s == null) return null;
         try {
             JSONArray a = new JSONArray(s);
@@ -214,6 +257,13 @@ final class EpgRepo {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /** 清除全部 EPG 本地缓存（设置页“清除缓存”）。 */
+    static void clearAll() {
+        CACHE.clear();
+        XmlTv.set("", "", null);
+        if (sp != null) sp.edit().clear().apply();
     }
 
     /** 清理 3 天前的缓存，避免 SharedPreferences 无限增长。 */

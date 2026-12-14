@@ -103,7 +103,7 @@ final class PlayerOverlay extends View {
             pFailScrim.setColor(0xDE08080A);
             c.drawRect(0, 0, W, H, pFailScrim);
             Ui.textCenter(c, "信号中断", W / 2f, H / 2f - Ui.dpf(30), tProg);
-            Ui.textCenter(c, Ui.cut(Diag.err, tHint, W - Ui.dpf(120)),
+            Ui.textCenter(c, Ui.cut(Diag.errorText(), tHint, W - Ui.dpf(120)),
                     W / 2f, H / 2f + Ui.dpf(2), tHint);
             Ui.textCenter(c, "上/下 换台 · 确定 重试", W / 2f, H / 2f + Ui.dpf(30), tHint);
         }
@@ -129,8 +129,8 @@ final class PlayerOverlay extends View {
         float bottom = H - Ui.dpf(20);
 
         String hint = failed
-                ? "上/下 换台 · 左/右 回放 · 确定 重试 · 信息 清晰度 · 菜单 节目单 · 音量± · 返回 退出"
-                : "上/下 换台 · 左/右 回放 · 信息 清晰度 · 菜单 节目单 · 音量± · 返回 退出";
+                ? "上/下 换台 · 确定 重试 · 左 频道 · 右 控件 · 菜单 指南 · 返回 退出"
+                : "上/下 换台 · 确定 暂停 · 左 频道 · 右 控件 · 菜单 指南";
         c.drawText(Ui.cut(hint, tHint, W - Ui.dpf(56)), x, bottom, tHint);
 
         float barY = bottom - Ui.dpf(11) - Ui.dpf(16);
@@ -154,27 +154,37 @@ final class PlayerOverlay extends View {
         }
         c.drawText(t1 + "  —  " + t2, x, barY - Ui.dpf(9), tTime);
 
-        // 当前节目标题
-        float titleBottom = barY - Ui.dpf(28);
-        String title = p == null ? (a.isBuffering() ? "正在连接…" : "精彩节目") : p.title;
-        c.drawText(Ui.cut(title, tProg, W - Ui.dpf(56)), x, titleBottom, tProg);
-
-        // 接下来播放（小字）
+        // V10.27：接下来（小字）在下，当前节目（大字）在上，间距加大
         String next = a.nextLine(ch.key);
-        float nextBottom = titleBottom - Ui.dpf(17);
+        float nextBottom = barY - Ui.dpf(30);
         c.drawText(Ui.cut(next, tNext, W - Ui.dpf(56)), x, nextBottom, tNext);
 
-        // ---------- 频道行：台标 + 频道名（可点） + 线路/清晰度标签（可点） ----------
-        float chanBottom = nextBottom - Ui.dpf(26);
-        float lw = Ui.dpf(26), lh = Ui.dpf(26);
-        float ly = chanBottom - lh + Ui.dpf(4);
-        pLogo.setColor(Prefs.colorful() ? ch.color : 0xFF3A3A3C);
-        Ui.rr(c, x, ly, x + lw, ly + lh, Ui.dpf(6), pLogo);
-        String no = String.valueOf(ch.no);
-        tLogo.setTextSize(Ui.sp(11f));
-        Ui.textCenter(c, no, x + lw / 2f, ly + lh / 2f, tLogo);
+        String title = p == null ? (a.isBuffering() ? "正在连接…" : "精彩节目") : p.title;
+        float titleBottom = nextBottom - Ui.dpf(38);
+        c.drawText(Ui.cut(title, tProg, W - Ui.dpf(56)), x, titleBottom, tProg);
 
-        float chanX = x + lw + Ui.dpf(10);
+        // ---------- 频道行：台标在上一行 + 频道名 + 线路/清晰度标签 ----------
+        float chanBottom = titleBottom - Ui.dpf(34);
+        boolean logoShown = false;
+        if (Prefs.showLogo()) {
+            android.graphics.Bitmap bm = LogoRepo.get(ch, new LogoRepo.Cb() {
+                public void onLogo(String key, android.graphics.Bitmap b) { invalidate(); }
+            });
+            if (bm != null) {
+                float lw = Ui.dpf(46), lh = Ui.dpf(32);
+                android.graphics.RectF dst = new android.graphics.RectF(
+                        x, chanBottom - Ui.dpf(50), x + lw, chanBottom - Ui.dpf(50) + lh);
+                c.drawBitmap(bm, null, dst, null);
+                logoShown = true;
+            }
+        }
+        if (!logoShown && Prefs.colorful()) {
+            pLogo.setColor(ch.color);
+            Ui.rr(c, x, chanBottom - Ui.dpf(44), x + Ui.dpf(20), chanBottom - Ui.dpf(26),
+                    Ui.dpf(4), pLogo);
+        }
+
+        float chanX = x;
         c.drawText(ch.name, chanX, chanBottom, tChan);
         chL = chanX - Ui.dpf(3); chT = chanBottom - Ui.dpf(20);
         chR = chanX + tChan.measureText(ch.name) + Ui.dpf(3); chB = chanBottom + Ui.dpf(5);

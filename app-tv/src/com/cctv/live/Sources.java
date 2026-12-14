@@ -10,9 +10,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * V10.14 数据源管理：EPG 来源、直播播放列表、全局 User-Agent。
- * 结构与 UHF「设置 - EPG / 播放列表 / User Agent」一致：多条可增删、选择一条生效。
- * 全部存 SharedPreferences（JSON），无数据库、无网络依赖。
+ * 数据源管理：EPG 来源、播放列表、全局 User-Agent。
+ * V10.27：EPG 真正参与拉取（官方 JSON / XMLTV 两种解析器）；
+ * 播放列表真正参与频道表构建（见 PlaylistRepo）。
  */
 final class Sources {
     private Sources() {}
@@ -26,6 +26,10 @@ final class Sources {
 
     static final String DEFAULT_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+
+    static final String EPG_CCTV = "https://api.cntv.cn";
+    static final String EPG_XMLTV = "https://raw.githubusercontent.com/CCSH/IPTV/refs/heads/main/e.xml";
+    static final String PL_IPTVFLOW = "https://raw.githubusercontent.com/fqw000/IPTVFlow/refs/heads/main/output/live.m3u";
 
     static final class EpgSource {
         String name, url;
@@ -60,9 +64,8 @@ final class Sources {
             } catch (Throwable ignore) {}
         }
         if (out.isEmpty()) {
-            out.add(new EpgSource("央视官方 (api.cntv.cn)", "https://api.cntv.cn", true));
-            out.add(new EpgSource("EPG 社区 (pl.xml)",
-                    "https://raw.githubusercontent.com/litiande03/epg/refs/heads/master/pl.xml", true));
+            out.add(new EpgSource("央视官方 (api.cntv.cn)", EPG_CCTV, true));
+            out.add(new EpgSource("CCSH XMLTV (e.xml)", EPG_XMLTV, true));
         }
         return out;
     }
@@ -87,6 +90,13 @@ final class Sources {
         return l.get(i < 0 || i >= l.size() ? 0 : i);
     }
 
+    /** XMLTV 判定：URL 指向 xml 文件，或名称显式标注 XMLTV。 */
+    static boolean isXmltv(EpgSource s) {
+        if (s == null) return false;
+        String u = s.url == null ? "" : s.url.toLowerCase();
+        return u.contains(".xml") || s.name.toLowerCase().contains("xmltv");
+    }
+
     /* ==================== 播放列表 ==================== */
 
     static List<Playlist> playlists() {
@@ -105,7 +115,9 @@ final class Sources {
             } catch (Throwable ignore) {}
         }
         if (out.isEmpty()) {
-            out.add(new Playlist("央视官方 (api.cntv.cn)", "https://api.cntv.cn", true));
+            Playlist official = new Playlist("内置官方频道", "builtin://official", true);
+            Playlist flow = new Playlist("IPTVFlow 直播源", PL_IPTVFLOW, true);
+            out.add(official); out.add(flow);
         }
         return out;
     }
@@ -131,6 +143,15 @@ final class Sources {
         List<Playlist> l = playlists();
         int i = plSel();
         return l.get(i < 0 || i >= l.size() ? 0 : i);
+    }
+
+    /** raw.githubusercontent.com 代理前缀，留空则用原地址。 */
+    static String applyRawProxy(String url) {
+        if (url == null) return null;
+        String proxy = Prefs.rawProxy();
+        if (proxy == null || proxy.length() == 0 || !url.contains("raw.githubusercontent.com")) return url;
+        if (proxy.contains("{url}")) return proxy.replace("{url}", url);
+        return proxy.endsWith("/") ? proxy + url : proxy + "/" + url;
     }
 
     /* ==================== 全局 UA ==================== */

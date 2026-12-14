@@ -45,8 +45,15 @@ public class MainActivity extends Activity {
     private ListSheet listSheet;
     private EpgSheet epgSheet;
     private InputScreen inputScreen;
+    /** V10.27：应用内即时消息（替代 Toast，重复触发只显示最后一条）。 */
+    private MsgView msg;
+    /** V10.27：播放控件 HUD（右键呼出）。 */
+    private ControlHud controlHud;
+    private boolean controlHudOpen = false;
+    private boolean paused = false;
     private boolean listSheetOpen = false;
     private boolean epgSheetOpen = false;
+    private boolean guideSheetOpen = false;
     private boolean channelPickerOpen = false;
     private int sheetMode = 0;   // 1=频道列表 2=清晰度 3=线路
     private AudioManager audio;
@@ -63,6 +70,19 @@ public class MainActivity extends Activity {
     private String devSrc;
 
     private final Handler ui = new Handler();
+    private long appStartAt = 0L;
+
+    /** 启动后 1 分钟内首页底部显示版本行，之后隐藏直到下次启动。 */
+    boolean versionLineVisible() {
+        return appStartAt > 0 && System.currentTimeMillis() - appStartAt < 60_000L;
+    }
+
+    /** 当前频道 key（播放列表切换后用它重新定位，避免索引错位）。 */
+    String currentKey() {
+        if (playing >= 0 && playing < Channels.ALL.size()) return Channels.ALL.get(playing).key;
+        String k = Prefs.lastKey();
+        return k == null ? "" : k;
+    }
 
     private static String clockCache = "";
     private static long clockAt = 0;
@@ -86,8 +106,11 @@ public class MainActivity extends Activity {
         DisplayMetrics dm = getResources().getDisplayMetrics();
         Ui.init(dm);
         Prefs.init(this);
+        Diag.uiEnabled = Prefs.debug();
         Http.init(this);   // V10.13：恢复学到的成功 IP
-        Sources.init(this); // V10.14：EPG源 / 播放列表 / 全局UA
+        Sources.init(this); // EPG源 / 播放列表 / 全局UA
+        PlaylistRepo.init(this); // V10.27：按当前播放列表构建活动频道表
+        LogoRepo.init(this);
         EpgRepo.init(this);
         EpgRepo.setListener(new EpgRepo.Cb() {
             public void onLoaded(String channel) {
@@ -97,7 +120,9 @@ public class MainActivity extends Activity {
             }
         });
 
+        String startKey = Prefs.lastKey();
         playing = Math.max(0, Math.min(Prefs.lastChannel(), Channels.ALL.size() - 1));
+        if (startKey != null && startKey.length() > 0) playing = Channels.indexOf(startKey);
         devSrc = getIntent() == null ? null : getIntent().getStringExtra("src");
         // V10.13：软解开关（设置页）。--es soft 1 可强制开启用于调试。
         softMode = Prefs.softDecode();
@@ -110,6 +135,21 @@ public class MainActivity extends Activity {
         showScreen(S_HOME);
         startProxy();
         ui.post(clockTick);
+        appStartAt = System.currentTimeMillis();
+        Prefs.homeFocus(0);   // 新会话无历史：首页焦点回到最左「进入直播」
+        // 播放列表异步联网解析：成功后整体替换频道表，并把在播频道按 key 重新定位。
+        final String wantedKey = currentKey();
+        PlaylistRepo.reload(new PlaylistRepo.Cb() {
+            public void onDone(boolean custom, int count, String error) {
+                if (error != null) { toast("播放列表加载失败：" + error); return; }
+                playing = Channels.indexOf(wantedKey);
+                Prefs.lastKey(wantedKey);
+                if (chScreen != null) chScreen.onEnterScreen();
+                if (guide != null) guide.onEnterScreen();
+                if (home != null) home.invalidate();
+                toast(custom ? "播放列表已生效 · " + count + " 路" : "已使用内置官方频道");
+            }
+        });
     }
 
     private void buildUi() {
@@ -227,7 +267,7 @@ public class MainActivity extends Activity {
             public void onQualityClick() { openQualityPicker(); }
             public void onLineClick() { openLinePicker(); }
             public void onKey(int keyCode) {
-                if (playerMode && !listSheetOpen && !epgSheetOpen) handlePlayerKey(keyCode);
+                if (playerMode) handlePlayerKey(keyCode, null);
                 else if (listSheetOpen) listSheet.handleKey(keyCode, null);
                 else if (epgSheetOpen) epgSheet.handleKey(keyCode, null);
             }
@@ -251,6 +291,22 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         inputScreen.setVisibility(View.GONE);
         root.addView(inputScreen);
+
+        controlHud = new ControlHud(this);
+        controlHud.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        controlHud.setVisibility(View.GONE);
+        controlHud.setCb(new ControlHud.Cb() {
+            public void onAction(int index) { onControlAction(index); }
+            public void onSeek(int minutes) { seekHint(minutes); }
+            public void onBack() { closeControlHud(); }
+        });
+        root.addView(controlHud);
+
+        msg = new MsgView(this);
+        msg.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(msg);
 
         audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
 
@@ -288,22 +344,24 @@ public class MainActivity extends Activity {
 
         Screen v = screenView();
         v.setVisibility(View.VISIBLE);
-        if (s == S_HOME) home.resetFocus();
+        if (s == S_HOME) home.onEnter(Prefs.homeFocus());
         if (s == S_CH) chScreen.onEnterScreen();
         if (s == S_GUIDE) guide.onEnterScreen();
         if (s == S_SET) settings.onEnterScreen();
         v.requestFocus();
     }
 
-    /** V10.14：所有页面的返回兜底到首页。 */
+    /** 返回首页：焦点回到离开首页时的按钮（原路层级返回）。 */
     void goHome() {
-        if (playerMode) exitPlayer();
+        if (playerMode) { exitPlayer(); return; }
         showScreen(S_HOME);
-        home.focusChannels();
     }
 
+    /** 首页按钮被选中时记住位置，供原路返回恢复。 */
+    void rememberHomeFocus(int i) { Prefs.homeFocus(i); }
+
     void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+        if (msg != null) msg.show(s);
     }
 
     /* ==================== 播放 ==================== */
@@ -345,8 +403,9 @@ public class MainActivity extends Activity {
     Channels.Ch playingChannel() { return Channels.ALL.get(playing); }
 
     void playChannel(Channels.Ch ch) {
+        if (ch == null) return;
         playing = Channels.indexOf(ch.key);
-        Prefs.lastChannel(playing);
+        Prefs.lastKey(ch.key);
         playErr = 0;
         Diag.reset();
         playCurrent();
@@ -366,6 +425,7 @@ public class MainActivity extends Activity {
         prefetchAround(idx);
         proxy.cancelActive();
         String key = Channels.ALL.get(idx).key;
+        Prefs.lastKey(key);
         streamKey = key;
         restartPlayer(Uri.parse(proxy.streamUrl(key, Prefs.quality())), key);
         if (playerMode) {
@@ -469,6 +529,7 @@ public class MainActivity extends Activity {
     private void prefetchAround(int idx) {
         EpgRepo.prefetch(Channels.ALL.get(idx).key);
         if (idx + 1 < Channels.ALL.size()) EpgRepo.prefetch(Channels.ALL.get(idx + 1).key);
+        if (PlaylistRepo.custom(Channels.ALL.get(idx).key)) return;
         // V10.11：后台预热相邻频道的 BK 取票（缓存 25 分钟）。
         // 换台时若命中缓存，可省掉 200~340ms 的同步 bkliveinfo 握手。
         // 只预热票、不下载首片（首片是直播滚动窗口，提前下会过期且序号对不上）。
@@ -483,7 +544,7 @@ public class MainActivity extends Activity {
 
     private void warmTicket(final int idx) {
         final String key = Channels.ALL.get(idx).key;
-        if (!BkChannel.supported(key)) return;
+        if (PlaylistRepo.custom(key) || !BkChannel.supported(key)) return;
         new Thread(new Runnable() {
             public void run() {
                 try { BkChannel.playurls(key); } catch (Throwable ignore) {}
@@ -531,7 +592,10 @@ public class MainActivity extends Activity {
     /* ==================== 播放器 ==================== */
 
     void enterPlayer() {
-        prevScreen = screen;
+        prevScreen = screen >= 0 ? screen : S_HOME;
+        paused = false;
+        controlHudOpen = false;
+        if (controlHud != null) controlHud.setVisibility(View.GONE);
         playerMode = true;
         home.setVisibility(View.GONE);
         chScreen.setVisibility(View.GONE);
@@ -547,21 +611,23 @@ public class MainActivity extends Activity {
 
     private void exitPlayer() {
         playerMode = false;
+        paused = false;
+        controlHudOpen = false;
         epgSheetOpen = false;
         channelPickerOpen = false;
         listSheetOpen = false;
         if (epgSheet != null) epgSheet.setVisibility(View.GONE);
         if (listSheet != null) listSheet.setVisibility(View.GONE);
+        if (controlHud != null) controlHud.setVisibility(View.GONE);
         overlay.setVisibility(View.GONE);
         screen = -1;
-        // V10.14：返回兜底首页（不再回到来源页），保持与遥控器一致
-        showScreen(S_HOME);
-        home.focusChannels();
+        // V10.27：原路返回——从哪个页面进入播放器，退出就回到哪个页面。
+        showScreen(prevScreen >= 0 ? prevScreen : S_HOME);
     }
 
     private final Runnable hideOverlay = new Runnable() {
         public void run() {
-            if (playerMode) overlay.hide();
+            if (playerMode && !controlHudOpen && !listSheetOpen && !epgSheetOpen) overlay.hide();
         }
     };
 
@@ -595,6 +661,29 @@ public class MainActivity extends Activity {
     private void closeEpgSheet() {
         epgSheetOpen = false;
         if (epgSheet != null) epgSheet.close();
+        bumpOverlay();
+    }
+
+    /** 菜单键：呼出电视指南 HUD，焦点落在当前频道当前节目。 */
+    private void openGuideSheet() {
+        if (guideSheetOpen) { closeGuideSheet(); return; }
+        ui.removeCallbacks(hideOverlay);
+        guideSheetOpen = true;
+        guide.fromPlayer = true;
+        guide.setRow(playing);
+        guide.onEnterScreen();
+        guide.setVisibility(View.VISIBLE);
+        guide.requestFocus();
+        overlay.setVisibility(View.GONE);
+    }
+
+    void closeGuideSheetPublic() { closeGuideSheet(); }
+
+    private void closeGuideSheet() {
+        guideSheetOpen = false;
+        guide.fromPlayer = false;
+        guide.setVisibility(View.GONE);
+        overlay.setVisibility(View.VISIBLE);
         bumpOverlay();
     }
 
@@ -675,6 +764,147 @@ public class MainActivity extends Activity {
                 AudioManager.FLAG_SHOW_UI);
     }
 
+    /* ==================== V10.27：播放控件 HUD 动作 ==================== */
+
+    private void openControlHud() {
+        if (!playerMode || controlHud == null) return;
+        ui.removeCallbacks(hideOverlay);
+        overlay.show();
+        controlHudOpen = true;
+        controlHud.open(new ControlHud.Cb() {
+            public void onAction(int index) { onControlAction(index); }
+            public void onSeek(int minutes) { seekHint(minutes); }
+            public void onBack() { closeControlHud(); }
+        });
+    }
+
+    private void closeControlHud() {
+        controlHudOpen = false;
+        if (controlHud != null) controlHud.close();
+        overlay.setVisibility(View.VISIBLE);
+        bumpOverlay();
+    }
+
+    private void onControlAction(int index) {
+        switch (index) {
+            case ControlHud.A_CHANNEL:
+                controlHudOpen = false;
+                controlHud.setVisibility(View.GONE);
+                openChannelPicker();
+                break;
+            case ControlHud.A_LINE:
+                controlHudOpen = false;
+                controlHud.setVisibility(View.GONE);
+                openLinePicker();
+                break;
+            case ControlHud.A_QUALITY:
+                controlHudOpen = false;
+                controlHud.setVisibility(View.GONE);
+                openQualityPicker();
+                break;
+            case ControlHud.A_INFO:
+                openMediaInfo();
+                break;
+            case ControlHud.A_EXTERNAL:
+                launchExternalPlayer();
+                break;
+            case ControlHud.A_HW:
+                if (soft == null) { toast("软解内核不可用，已使用系统硬解"); break; }
+                softMode = false;
+                Prefs.softDecode(false);
+                toast("已切换硬件解码");
+                reconnect();
+                break;
+            case ControlHud.A_SW:
+                if (soft == null) { toast("软解内核不可用"); break; }
+                softMode = true;
+                Prefs.softDecode(true);
+                toast("已切换软解码");
+                reconnect();
+                break;
+            case ControlHud.A_FRAME:
+                toggleAdaptiveFrame();
+                break;
+            case ControlHud.A_PROGRESS:
+                toast("直播时移不可用 · 确定键回到实时画面");
+                break;
+            default:
+                break;
+        }
+        if (controlHud != null) controlHud.invalidate();
+    }
+
+    /** 直播没有回看缓存，左右键只做时移标记提示，确定键回到实时。 */
+    private void seekHint(int minutes) {
+        toast(minutes > 0 ? "快进 " + minutes + " 分钟（直播无回看缓存）"
+                : "回退 " + Math.abs(minutes) + " 分钟（直播无回看缓存）");
+    }
+
+    private void openMediaInfo() {
+        Channels.Ch ch = playingChannel();
+        String[] info = {
+                "频道 · " + ch.name,
+                "线路 · " + (PlayInfo.line == null ? "-" : PlayInfo.line),
+                "分辨率 · " + (PlayInfo.quality == null ? "-" : PlayInfo.quality),
+                "解码 · " + (softMode ? "IJK 软解" : "系统硬解"),
+                "已推送 · " + (Diag.bytes / 1024) + " KB / " + Diag.segs + " 片",
+                "播放列表 · " + (PlaylistRepo.custom(ch.key) ? "自定义" : "内置官方")
+        };
+        listSheetOpen = true;
+        listSheet.show("媒体信息", info, -1, new ListSheet.Cb() {
+            public void onPick(int index) { closeListSheet(); }
+            public void onCancel() { closeListSheet(); }
+        });
+    }
+
+    private void launchExternalPlayer() {
+        try {
+            android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+            intent.setDataAndType(Uri.parse(proxy == null ? devSrc : proxy.streamUrl(currentKey(), Prefs.quality())),
+                    "video/mp2t");
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(android.content.Intent.createChooser(intent, "选择外部播放器"));
+        } catch (Throwable t) {
+            toast("没有可用的外部播放器");
+        }
+    }
+
+    private void toggleAdaptiveFrame() {
+        boolean on = !Prefs.adaptiveFrame();
+        Prefs.adaptiveFrame(on);
+        float rate = 0f;
+        try { rate = getDisplay().getRefreshRate(); } catch (Throwable ignore) {}
+        boolean applied = false;
+        if (on && android.os.Build.VERSION.SDK_INT >= 30 && rate > 0f) {
+            try {
+                java.lang.reflect.Method m = getDisplay().getClass()
+                        .getMethod("setFrameRate", float.class, int.class);
+                m.invoke(getDisplay(), rate, 0);
+                applied = true;
+            } catch (Throwable ignore) {}
+        }
+        toast(on ? (applied ? "自适应帧率已开启 · " + rate + "Hz"
+                    : "本系统不支持设置帧率 · 当前 " + rate + "Hz，按解码错误自动切换解码")
+                : "自适应帧率已关闭");
+    }
+
+    /** 暂停＝冻结当前帧；恢复＝重新拉实时流（不缓存历史 TS）。 */
+    private void togglePause() {
+        if (!playerMode) return;
+        paused = !paused;
+        if (paused) {
+            try {
+                if (softMode && soft != null) soft.pause(); else video.pause();
+            } catch (Throwable ignore) {}
+            toast("已暂停 · 确定键恢复实时播放");
+        } else {
+            ui.removeCallbacks(previewTask);
+            paused = false;
+            reconnect();
+            toast("已恢复实时播放");
+        }
+    }
+
     /** 供设置页调用：弹出文本输入面板。 */
     void promptInput(String title, String initial, InputScreen.Cb cb) {
         inputScreen.open(title, initial, cb);
@@ -690,10 +920,18 @@ public class MainActivity extends Activity {
         if (playerMode) reconnect();
     }
 
+    /** 首页上下键换台入口。 */
+    void zapPublic(int delta) {
+        if (playerMode) return;
+        zap(delta);
+        ui.removeCallbacks(previewTask);
+    }
+
     private void zap(int delta) {
         int n = Channels.ALL.size();
         playing = (playing + delta + n) % n;
-        Prefs.lastChannel(playing);
+        Prefs.lastKey(Channels.ALL.get(playing).key);
+        paused = false;
         playErr = 0;
         Diag.reset();
         playCurrent();
@@ -734,6 +972,33 @@ public class MainActivity extends Activity {
         if (overlay != null) overlay.invalidate();
     }
 
+    /** 设置页切换播放列表后立即生效。 */
+    void applyPlaylistChange() {
+        final String wantedKey = currentKey();
+        PlaylistRepo.reload(new PlaylistRepo.Cb() {
+            public void onDone(boolean custom, int count, String error) {
+                if (error != null) { toast("播放列表加载失败：" + error); return; }
+                playing = Channels.indexOf(wantedKey);
+                Prefs.lastKey(wantedKey);
+                if (chScreen != null) chScreen.onEnterScreen();
+                if (guide != null) guide.onEnterScreen();
+                playErr = 0; Diag.reset(); reconnect();
+                toast("播放列表已生效 · " + count + " 路");
+            }
+        });
+    }
+
+    /** 清除 EPG / 播放列表 / 台标缓存。 */
+    void clearCache() {
+        EpgRepo.clearAll();
+        PlaylistRepo.clearCache();
+        LogoRepo.clearCache();
+        Http.clearDns();
+        toast("缓存已清除，正在重新加载");
+        applyPlaylistChange();
+        refreshEpg();
+    }
+
     void refreshEpg() {
         EpgRepo.clear();
         guide.prefetchAll();
@@ -748,19 +1013,39 @@ public class MainActivity extends Activity {
 
     /* ==================== 全局按键 ==================== */
 
+    private long lastKeySoundAt = 0;
+
+    private void maybeKeySound(int c) {
+        if (!Prefs.keySound() || audio == null) return;
+        boolean nav = c == KeyEvent.KEYCODE_DPAD_UP || c == KeyEvent.KEYCODE_DPAD_DOWN
+                || c == KeyEvent.KEYCODE_DPAD_LEFT || c == KeyEvent.KEYCODE_DPAD_RIGHT
+                || c == KeyEvent.KEYCODE_DPAD_CENTER || c == KeyEvent.KEYCODE_ENTER
+                || c == KeyEvent.KEYCODE_BACK || c == KeyEvent.KEYCODE_MENU;
+        if (!nav) return;
+        long now = System.currentTimeMillis();
+        if (now - lastKeySoundAt < 60L) return;
+        lastKeySoundAt = now;
+        try { audio.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD); } catch (Throwable ignore) {}
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         if (e.getAction() != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(e);
         int c = e.getKeyCode();
+        maybeKeySound(c);
 
         if (c == KeyEvent.KEYCODE_BACK) return handleBack();
+        // 系统输入法打开时，按键交给 EditText，不被页面/播放器逻辑截获
+        if (inputScreen != null && inputScreen.getVisibility() == View.VISIBLE) {
+            return super.dispatchKeyEvent(e);
+        }
 
         if (c >= KeyEvent.KEYCODE_0 && c <= KeyEvent.KEYCODE_9) {
             handleDigit(c - KeyEvent.KEYCODE_0);
             return true;
         }
 
-        if (playerMode) return handlePlayerKey(c);
+        if (playerMode) return handlePlayerKey(c, e);
         return super.dispatchKeyEvent(e);
     }
 
@@ -772,12 +1057,17 @@ public class MainActivity extends Activity {
             return true;
         }
         if (playerMode) {
+            if (controlHudOpen) { closeControlHud(); return true; }
+            if (guideSheetOpen) { closeGuideSheet(); return true; }
             if (listSheetOpen) { closeListSheet(); return true; }
             if (epgSheetOpen) { closeEpgSheet(); return true; }
             exitPlayer();
             return true;
         }
-        // V10.14：任何页面返回都兜底到首页；首页再返回二次确认退出
+        // V10.27：BACK 先交给当前页面消费（设置子页→上级、频道区→分组），
+        // 页面未消费再回首页；首页二次确认退出。
+        Screen v = screenView();
+        if (v != null && v.handleKey(KeyEvent.KEYCODE_BACK, null)) return true;
         if (screen == S_HOME) {
             long now = System.currentTimeMillis();
             if (now - lastBackAt < 2000) { finish(); return true; }
@@ -789,55 +1079,46 @@ public class MainActivity extends Activity {
         return true;
     }
 
-    private boolean handlePlayerKey(int c) {
+    private boolean handlePlayerKey(int c, KeyEvent e) {
         // 弹出面板优先消费按键
-        if (listSheetOpen) {
-            listSheet.handleKey(c, null);
+        if (controlHudOpen) { controlHud.handleKey(c, e); return true; }
+        if (guideSheetOpen) {
+            if (c == KeyEvent.KEYCODE_BACK) closeGuideSheet();
+            else guide.handleKey(c, null);
             return true;
         }
-        if (epgSheetOpen) {
-            epgSheet.handleKey(c, null);
-            return true;
-        }
+        if (listSheetOpen) { listSheet.handleKey(c, null); return true; }
+        if (epgSheetOpen) { epgSheet.handleKey(c, null); return true; }
         switch (c) {
-            // V10.14：上下键换台（与遥控器一致）
             case KeyEvent.KEYCODE_DPAD_UP:
-                zap(-1);
-                return true;
+                paused = false; zap(-1); return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                zap(1);
-                return true;
-            // 左右键：回放控制。当前源仅直播、无回放 → 不响应操作。
+                paused = false; zap(1); return true;
+            // V10.27：左键频道列表 HUD，右键播放控件 HUD
             case KeyEvent.KEYCODE_DPAD_LEFT:
+                openChannelPicker(); return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                toast("当前频道无回放");
-                return true;
+                openControlHud(); return true;
             case KeyEvent.KEYCODE_VOLUME_UP:
-                adjustVolume(1);
-                return true;
+                adjustVolume(1); return true;
             case KeyEvent.KEYCODE_VOLUME_DOWN:
-                adjustVolume(-1);
-                return true;
+                adjustVolume(-1); return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
                 if (playErr > 2 && !buffering) {
-                    playErr = 0;
-                    Diag.reset();
-                    playCurrent();
+                    playErr = 0; Diag.reset(); paused = false; playCurrent();
                     return true;
                 }
-                overlay.toggle();
-                ui.removeCallbacks(hideOverlay);
+                // 暂停＝冻结帧；再按＝重新拉实时流
+                togglePause();
                 return true;
             case KeyEvent.KEYCODE_INFO:
-                openQualityPicker();   // 信息键 → 清晰度选择面板
-                return true;
+                openQualityPicker(); return true;
             case KeyEvent.KEYCODE_MENU:
-                openEpgSheet();        // 菜单键 → 半屏节目单（覆盖）
-                return true;
+                openGuideSheet(); return true;
             default:
-                return true;   // 播放页吞掉其余按键，避免误触
+                return true;
         }
     }
 
@@ -856,7 +1137,8 @@ public class MainActivity extends Activity {
         }
         if (idx >= 0 && idx < Channels.ALL.size()) {
             playing = idx;
-            Prefs.lastChannel(playing);
+            Prefs.lastKey(Channels.ALL.get(idx).key);
+            paused = false;
             playCurrent();
             if (playerMode) {
                 bumpOverlay();

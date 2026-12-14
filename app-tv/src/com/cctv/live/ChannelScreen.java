@@ -12,7 +12,10 @@ final class ChannelScreen extends Screen {
 
     private static final int COLS = 5;
 
-    private int catIndex = 0;
+    /** 默认聚焦「全部」（收藏已移到最左）。 */
+    private int catIndex = 1;
+    private static int lastCat = 1;   // 记住从哪个分组进入频道列表，便于原路返回
+    private int chipEntry = 1;
     private int focusRow = 0, focusCol = 0, offsetRow = 0;
     private boolean chipsFocus = false;
     private List<Channels.Ch> list = new ArrayList<Channels.Ch>();
@@ -45,6 +48,8 @@ final class ChannelScreen extends Screen {
 
     void onEnterScreen() {
         favs = Prefs.favs();
+        catIndex = Math.min(lastCat, Channels.CATS.length - 1);
+        chipEntry = catIndex;
         rebuild(false);
         // V10.14：进入频道页焦点在「分组」上，向下键才进入频道区域（与遥控器一致）
         chipsFocus = true;
@@ -79,14 +84,14 @@ final class ChannelScreen extends Screen {
      */
     private static final float CARD_H = 90f, GAP_Y = 10f;
     private static final float CHIP_TOP = 14f, CHIP_H = 26f, GAP_CHIP = 12f, PAD_BOTTOM = 16f;
-    private static final float TOP_LIMIT = 140f;
+    private static final float TOP_LIMIT = 104f;
 
     private float sheetFixed() {
         return Ui.dpf(CHIP_TOP + CHIP_H + GAP_CHIP + PAD_BOTTOM);
     }
 
     private int visibleRows() {
-        float avail = (getHeight() - Ui.dpf(16)) - Ui.dpf(TOP_LIMIT);
+        float avail = getHeight() - Ui.dpf(TOP_LIMIT);
         int r = (int) Math.floor((avail - sheetFixed() + Ui.dpf(GAP_Y)) / (Ui.dpf(CARD_H) + Ui.dpf(GAP_Y)));
         return Math.max(2, Math.min(4, r));
     }
@@ -110,15 +115,17 @@ final class ChannelScreen extends Screen {
         float W = getWidth(), H = getHeight();
         float x0 = Ui.contentX();
 
-        // 页面标题
-        Ui.drawTextTop(c, "直播频道", x0, Ui.dpf(46), tTitle);
-        Ui.drawTextTop(c, list.size() + " 路 · 焦点即预览 · 确定键全屏", x0, Ui.dpf(84), tSub);
-
-        // 底部浮层
+        // V10.27：标题贴在 HUD 左上方，不再遮挡画面 logo；HUD 贴底且下边框无圆角
         float sheetX = Ui.contentX() - Ui.dpf(6), sheetW = W - sheetX - Ui.dpf(20);
-        float sh = sheetH(), sheetY = H - sh - Ui.dpf(16);
+        float sh = sheetH(), sheetY = H - sh;
+        Ui.drawTextBottom(c, "直播频道", sheetX + Ui.dpf(20), sheetY - Ui.dpf(8), tTitle);
+        String count = list.size() + " 路";
+        c.drawText(count, sheetX + sheetW - Ui.dpf(20) - tSub.measureText(count),
+                sheetY - Ui.dpf(12), tSub);
+
         Ui.rr(c, sheetX, sheetY, sheetX + sheetW, sheetY + sh, Ui.dpf(15), pSheet);
         Ui.rr(c, sheetX, sheetY, sheetX + sheetW, sheetY + sh, Ui.dpf(15), pSheetStroke);
+        c.drawRect(sheetX, H - Ui.dpf(15), sheetX + sheetW, H, pSheet);
 
         float pad = Ui.dpf(20);
         float gridX = sheetX + pad, gridW = sheetW - pad * 2;
@@ -163,25 +170,53 @@ final class ChannelScreen extends Screen {
         }
     }
 
+    /** 序号与左边框用不同色相，避免相邻卡片看起来同色。 */
+    private static int shifted(int color, int no) {
+        int r = (color >> 16) & 0xFF, g = (color >> 8) & 0xFF, b = color & 0xFF;
+        switch (no % 3) {
+            case 0: return 0xFF000000 | (g << 16) | (b << 8) | r;
+            case 1: return 0xFF000000 | (b << 16) | (r << 8) | g;
+            default: return 0xFF000000 | ((r + g) / 2 << 16) | ((g + b) / 2 << 8) | ((b + r) / 2);
+        }
+    }
+
     private void drawCard(Canvas c, Channels.Ch ch, float x, float y, float w, float h, boolean focused) {
         Ui.rr(c, x, y, x + w, y + h, Ui.dpf(9), focused ? pCardF : pCard);
 
+        int borderColor = shifted(ch.color, ch.no);
         // 左侧类型色条
         if (Prefs.colorful()) {
             Ui.rr(c, x + Ui.dpf(1), y + Ui.dpf(8), x + Ui.dpf(2.6f), y + h - Ui.dpf(8),
-                    Ui.dpf(1), Ui.fill(ch.color));
+                    Ui.dpf(1), Ui.fill(borderColor));
         }
 
         tNum.setColor(Prefs.colorful() ? ch.color : 0xFFCFCFD4);
         Ui.textLeft(c, String.valueOf(ch.no), x + Ui.dpf(12), y + Ui.dpf(27), tNum);
 
-        String wmk = "CCTV";
-        c.drawText(wmk, x + w - Ui.dpf(10) - tWmk.measureText(wmk), y + Ui.dpf(18), tWmk);
+        // V10.27：台标开关；自定义源优先 tvg-logo，内置频道匹配官方 200 条
+        boolean logoShown = false;
+        if (Prefs.showLogo()) {
+            android.graphics.Bitmap bm = LogoRepo.get(ch, new LogoRepo.Cb() {
+                public void onLogo(String key, android.graphics.Bitmap b) { invalidate(); }
+            });
+            if (bm != null) {
+                float lw = Ui.dpf(34), lh = Ui.dpf(20);
+                android.graphics.RectF dst = new android.graphics.RectF(
+                        x + w - lw - Ui.dpf(10), y + Ui.dpf(6),
+                        x + w - Ui.dpf(10), y + Ui.dpf(6) + lh);
+                c.drawBitmap(bm, null, dst, null);
+                logoShown = true;
+            }
+        }
+        if (!logoShown) {
+            String wmk = "CCTV";
+            c.drawText(wmk, x + w - Ui.dpf(10) - tWmk.measureText(wmk), y + Ui.dpf(18), tWmk);
+        }
 
         Ui.textLeft(c, ch.name, x + Ui.dpf(12), y + h - Ui.dpf(30), tName);
 
         String prog = act.nowTitle(ch.key);
-        if (prog == null) prog = EpgRepo.isLoading(ch.key) ? "加载节目单…" : "正在直播";
+        if (prog == null) prog = EpgRepo.isLoading(ch.key) ? "加载节目单…" : "节目数据暂不可用";
         else prog = "正在播出 · " + prog;
         boolean airing = ch.key.equals(act.playingChannel().key);
         // 正在播的台右下角有红点，文字要提前让位，否则会被红点压掉最后几个字
@@ -206,11 +241,13 @@ final class ChannelScreen extends Screen {
         if (chipsFocus) {
             switch (keyCode) {
                 case KeyEvent.KEYCODE_DPAD_LEFT:
-                    if (catIndex > 0) { catIndex--; rebuild(true); invalidate(); }
-                    return true;
+                    catIndex = (catIndex - 1 + Channels.CATS.length) % Channels.CATS.length;
+                    lastCat = catIndex; chipEntry = catIndex;
+                    rebuild(true); invalidate(); return true;
                 case KeyEvent.KEYCODE_DPAD_RIGHT:
-                    if (catIndex < Channels.CATS.length - 1) { catIndex++; rebuild(true); invalidate(); }
-                    return true;
+                    catIndex = (catIndex + 1) % Channels.CATS.length;
+                    lastCat = catIndex; chipEntry = catIndex;
+                    rebuild(true); invalidate(); return true;
                 case KeyEvent.KEYCODE_DPAD_DOWN:
                     if (n > 0) { chipsFocus = false; afterMoveSilent(); }
                     return true;
@@ -218,12 +255,13 @@ final class ChannelScreen extends Screen {
                 case KeyEvent.KEYCODE_BACK:
                     act.goHome();
                     return true;
-                case KeyEvent.KEYCODE_DPAD_CENTER:
-                case KeyEvent.KEYCODE_ENTER:
-                case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                    chipsFocus = false;
-                    afterMoveSilent();
-                    return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                chipEntry = catIndex;
+                chipsFocus = false;
+                afterMoveSilent();
+                return true;
                 case KeyEvent.KEYCODE_MENU:
                     // 分组上按菜单：收藏/取消当前正在播放的频道（与频道区一致）
                     toggleFavPlaying();
@@ -267,7 +305,9 @@ final class ChannelScreen extends Screen {
                 }
                 return true;
             case KeyEvent.KEYCODE_BACK:
-                // 频道区返回：先回到分组
+                // 频道区返回：先回到进入时的分组按钮
+                catIndex = Math.min(chipEntry, Channels.CATS.length - 1);
+                rebuild(true);
                 chipsFocus = true; invalidate();
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:

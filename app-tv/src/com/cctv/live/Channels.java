@@ -3,7 +3,13 @@ package com.cctv.live;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 频道表（与 BkChannel 明文通道逐路对应）。 */
+/**
+ * 频道表。
+ *
+ * V10.27：内置官方频道仍是默认数据，但 ALL 改为可替换的活动频道表——
+ * 用户指定自定义播放列表后，PlaylistRepo 解析出的频道会整体替换 ALL，
+ * 全应用（频道页/指南/播放器/EPG）无需改动即可跟随切换。
+ */
 final class Channels {
     private Channels() {}
 
@@ -11,12 +17,27 @@ final class Channels {
         final int no;
         final String key;
         final String name;
-        final String tag;   // CCTV-5
-        final String cat;   // 央视 / 高清 / 国际
+        final String tag;
+        final String cat;
         final int color;
+        /* V10.27 自定义播放列表字段 */
+        final String logo;     // tvg-logo
+        final String stream;   // 直连 m3u8/ts
+        final String epgId;    // tvg-id / tvg-name，用于 XMLTV 匹配
+        final boolean custom;  // true = 来自用户播放列表，不走 BK/H5E
 
         Ch(int no, String key, String name, String tag, String cat, int color) {
-            this.no = no; this.key = key; this.name = name; this.tag = tag; this.cat = cat; this.color = color;
+            this(no, key, name, tag, cat, color, "", "", "", false);
+        }
+
+        Ch(int no, String key, String name, String tag, String cat, int color,
+           String logo, String stream, String epgId, boolean custom) {
+            this.no = no; this.key = key; this.name = name; this.tag = tag;
+            this.cat = cat; this.color = color;
+            this.logo = logo == null ? "" : logo;
+            this.stream = stream == null ? "" : stream;
+            this.epgId = epgId == null ? "" : epgId;
+            this.custom = custom;
         }
     }
 
@@ -26,73 +47,86 @@ final class Channels {
     static final String CAT_UHD = "高清";
     static final String CAT_INTL = "国际";
     static final String CAT_WS = "卫视";
+    static final String CAT_OTHER = "其他";
 
-    static final String[] CATS = {CAT_ALL, CAT_CN, CAT_UHD, CAT_INTL, CAT_WS, CAT_FAV};
+    /** 收藏置最左；默认焦点仍在「全部」。 */
+    static String[] CATS = {CAT_FAV, CAT_ALL, CAT_CN, CAT_UHD, CAT_INTL, CAT_WS};
 
-    static final List<Ch> ALL = new ArrayList<Ch>();
+    /** 活动频道表（内置或用户播放列表）。 */
+    static List<Ch> ALL = builtin();
 
-    private static void add(int no, String key, String name, String tag, String cat, int color) {
-        ALL.add(new Ch(no, key, name, tag, cat, color));
+    private static List<Ch> builtin() {
+        List<Ch> out = new ArrayList<Ch>();
+        out.add(new Ch(1, "cctv1", "CCTV-1 综合", "CCTV-1", CAT_CN, 0xFFE23B3B));
+        out.add(new Ch(2, "cctv2", "CCTV-2 财经", "CCTV-2", CAT_CN, 0xFF2E7BD6));
+        out.add(new Ch(3, "cctv3", "CCTV-3 综艺", "CCTV-3", CAT_CN, 0xFF8E44AD));
+        out.add(new Ch(4, "cctv4", "CCTV-4 中文国际", "CCTV-4", CAT_CN, 0xFF16A085));
+        out.add(new Ch(5, "cctv5", "CCTV-5 体育", "CCTV-5", CAT_CN, 0xFFE67E22));
+        out.add(new Ch(6, "cctv5plus", "CCTV-5+ 体育赛事", "CCTV-5+", CAT_CN, 0xFFD35400));
+        out.add(new Ch(7, "cctv6", "CCTV-6 电影", "CCTV-6", CAT_CN, 0xFFC0392B));
+        out.add(new Ch(8, "cctv7", "CCTV-7 国防军事", "CCTV-7", CAT_CN, 0xFF4A6B3A));
+        out.add(new Ch(9, "cctv8", "CCTV-8 电视剧", "CCTV-8", CAT_CN, 0xFFB03A5B));
+        out.add(new Ch(10, "cctvjilu", "CCTV-9 纪录", "CCTV-9", CAT_CN, 0xFF2C7873));
+        out.add(new Ch(11, "cctv10", "CCTV-10 科教", "CCTV-10", CAT_CN, 0xFF3F51B5));
+        out.add(new Ch(12, "cctv11", "CCTV-11 戏曲", "CCTV-11", CAT_CN, 0xFF9C6B2F));
+        out.add(new Ch(13, "cctv12", "CCTV-12 社会与法", "CCTV-12", CAT_CN, 0xFF5D4037));
+        out.add(new Ch(14, "cctv13", "CCTV-13 新闻", "CCTV-13", CAT_CN, 0xFFC62828));
+        out.add(new Ch(15, "cctvchild", "CCTV-14 少儿", "CCTV-14", CAT_CN, 0xFFF9A825));
+        out.add(new Ch(16, "cctv15", "CCTV-15 音乐", "CCTV-15", CAT_CN, 0xFF7B1FA2));
+        out.add(new Ch(17, "cctv16", "CCTV-16 奥林匹克", "CCTV-16", CAT_CN, 0xFF00838F));
+        out.add(new Ch(18, "cctv17", "CCTV-17 农业农村", "CCTV-17", CAT_CN, 0xFF558B2F));
+        out.add(new Ch(19, "cctv4k", "CCTV-4K 超高清", "CCTV-4K", CAT_UHD, 0xFF455A64));
+        out.add(new Ch(20, "cctv8k", "CCTV-8K 超高清", "CCTV-8K", CAT_UHD, 0xFF37474F));
+        out.add(new Ch(21, "cgtn", "CGTN 英语", "CGTN", CAT_INTL, 0xFFB71C1C));
+        out.add(new Ch(22, "cgtnfr", "CGTN 法语", "CGTN-FR", CAT_INTL, 0xFF283593));
+        out.add(new Ch(23, "cgtnru", "CGTN 俄语", "CGTN-RU", CAT_INTL, 0xFF6A1B9A));
+        out.add(new Ch(24, "cgtnar", "CGTN 阿语", "CGTN-AR", CAT_INTL, 0xFF00695C));
+        out.add(new Ch(25, "cgtnes", "CGTN 西语", "CGTN-ES", CAT_INTL, 0xFFAD1457));
+        out.add(new Ch(26, "cgtndoc", "CGTN 纪录", "CGTN-DOC", CAT_INTL, 0xFF4E342E));
+        out.add(new Ch(27, "ahws", "安徽卫视", "安徽", CAT_WS, 0xFFC62828));
+        out.add(new Ch(28, "bjws", "北京卫视", "北京", CAT_WS, 0xFFD32F2F));
+        out.add(new Ch(29, "btws", "兵团卫视", "兵团", CAT_WS, 0xFFB71C1C));
+        out.add(new Ch(30, "cqws", "重庆卫视", "重庆", CAT_WS, 0xFFC62828));
+        out.add(new Ch(31, "dfws", "东方卫视", "东方", CAT_WS, 0xFFE53935));
+        out.add(new Ch(32, "dnws", "东南卫视", "东南", CAT_WS, 0xFF00897B));
+        out.add(new Ch(33, "gdws", "广东卫视", "广东", CAT_WS, 0xFF1E88E5));
+        out.add(new Ch(34, "gxws", "广西卫视", "广西", CAT_WS, 0xFFF9A825));
+        out.add(new Ch(35, "gzws", "贵州卫视", "贵州", CAT_WS, 0xFF6A1B9A));
+        out.add(new Ch(36, "hainanws", "海南卫视", "海南", CAT_WS, 0xFFEF6C00));
+        out.add(new Ch(37, "hbws", "河北卫视", "河北", CAT_WS, 0xFFEF6C00));
+        out.add(new Ch(38, "henanws", "河南卫视", "河南", CAT_WS, 0xFF1565C0));
+        out.add(new Ch(39, "hubeiws", "湖北卫视", "湖北", CAT_WS, 0xFF0277BD));
+        out.add(new Ch(40, "hunanws", "湖南卫视", "湖南", CAT_WS, 0xFFE65100));
+        out.add(new Ch(41, "jlws", "吉林卫视", "吉林", CAT_WS, 0xFFF57C00));
+        out.add(new Ch(42, "jsws", "江苏卫视", "江苏", CAT_WS, 0xFFC2185B));
+        out.add(new Ch(43, "jxws", "江西卫视", "江西", CAT_WS, 0xFFAD1457));
+        out.add(new Ch(44, "lnws", "辽宁卫视", "辽宁", CAT_WS, 0xFF6A1B9A));
+        out.add(new Ch(45, "sdws", "山东卫视", "山东", CAT_WS, 0xFF00838F));
+        out.add(new Ch(46, "sxws", "陕西卫视", "陕西", CAT_WS, 0xFFBF360C));
+        out.add(new Ch(47, "szws", "深圳卫视", "深圳", CAT_WS, 0xFFD81B60));
+        out.add(new Ch(48, "scws", "四川卫视", "四川", CAT_WS, 0xFFC62828));
+        out.add(new Ch(49, "tjws", "天津卫视", "天津", CAT_WS, 0xFF283593));
+        out.add(new Ch(50, "xjws", "新疆卫视", "新疆", CAT_WS, 0xFFEF6C00));
+        out.add(new Ch(51, "ynws", "云南卫视", "云南", CAT_WS, 0xFF00695C));
+        out.add(new Ch(52, "zjws", "浙江卫视", "浙江", CAT_WS, 0xFF1565C0));
+        return out;
     }
 
-    static {
-        add(1, "cctv1", "CCTV-1 综合", "CCTV-1", CAT_CN, 0xFFE23B3B);
-        add(2, "cctv2", "CCTV-2 财经", "CCTV-2", CAT_CN, 0xFF2E7BD6);
-        add(3, "cctv3", "CCTV-3 综艺", "CCTV-3", CAT_CN, 0xFF8E44AD);
-        add(4, "cctv4", "CCTV-4 中文国际", "CCTV-4", CAT_CN, 0xFF16A085);
-        add(5, "cctv5", "CCTV-5 体育", "CCTV-5", CAT_CN, 0xFFE67E22);
-        add(6, "cctv5plus", "CCTV-5+ 体育赛事", "CCTV-5+", CAT_CN, 0xFFD35400);
-        add(7, "cctv6", "CCTV-6 电影", "CCTV-6", CAT_CN, 0xFFC0392B);
-        add(8, "cctv7", "CCTV-7 国防军事", "CCTV-7", CAT_CN, 0xFF4A6B3A);
-        add(9, "cctv8", "CCTV-8 电视剧", "CCTV-8", CAT_CN, 0xFFB03A5B);
-        add(10, "cctvjilu", "CCTV-9 纪录", "CCTV-9", CAT_CN, 0xFF2C7873);
-        add(11, "cctv10", "CCTV-10 科教", "CCTV-10", CAT_CN, 0xFF3F51B5);
-        add(12, "cctv11", "CCTV-11 戏曲", "CCTV-11", CAT_CN, 0xFF9C6B2F);
-        add(13, "cctv12", "CCTV-12 社会与法", "CCTV-12", CAT_CN, 0xFF5D4037);
-        add(14, "cctv13", "CCTV-13 新闻", "CCTV-13", CAT_CN, 0xFFC62828);
-        add(15, "cctvchild", "CCTV-14 少儿", "CCTV-14", CAT_CN, 0xFFF9A825);
-        add(16, "cctv15", "CCTV-15 音乐", "CCTV-15", CAT_CN, 0xFF7B1FA2);
-        add(17, "cctv16", "CCTV-16 奥林匹克", "CCTV-16", CAT_CN, 0xFF00838F);
-        add(18, "cctv17", "CCTV-17 农业农村", "CCTV-17", CAT_CN, 0xFF558B2F);
-        add(19, "cctv4k", "CCTV-4K 超高清", "CCTV-4K", CAT_UHD, 0xFF455A64);
-        add(20, "cctv8k", "CCTV-8K 超高清", "CCTV-8K", CAT_UHD, 0xFF37474F);
-        add(21, "cgtn", "CGTN 英语", "CGTN", CAT_INTL, 0xFFB71C1C);
-        add(22, "cgtnfr", "CGTN 法语", "CGTN-FR", CAT_INTL, 0xFF283593);
-        add(23, "cgtnru", "CGTN 俄语", "CGTN-RU", CAT_INTL, 0xFF6A1B9A);
-        add(24, "cgtnar", "CGTN 阿语", "CGTN-AR", CAT_INTL, 0xFF00695C);
-        add(25, "cgtnes", "CGTN 西语", "CGTN-ES", CAT_INTL, 0xFFAD1457);
-        add(26, "cgtndoc", "CGTN 纪录", "CGTN-DOC", CAT_INTL, 0xFF4E342E);
-        add(27, "ahws", "安徽卫视", "安徽", CAT_WS, 0xFFC62828);
-        add(28, "bjws", "北京卫视", "北京", CAT_WS, 0xFFD32F2F);
-        add(29, "btws", "兵团卫视", "兵团", CAT_WS, 0xFFB71C1C);
-        add(30, "cqws", "重庆卫视", "重庆", CAT_WS, 0xFFC62828);
-        add(31, "dfws", "东方卫视", "东方", CAT_WS, 0xFFE53935);
-        add(32, "dnws", "东南卫视", "东南", CAT_WS, 0xFF00897B);
-        add(33, "gdws", "广东卫视", "广东", CAT_WS, 0xFF1E88E5);
-        add(34, "gxws", "广西卫视", "广西", CAT_WS, 0xFFF9A825);
-        add(35, "gzws", "贵州卫视", "贵州", CAT_WS, 0xFF6A1B9A);
-        add(36, "hainanws", "海南卫视", "海南", CAT_WS, 0xFFEF6C00);
-        add(37, "hbws", "河北卫视", "河北", CAT_WS, 0xFFEF6C00);
-        add(38, "henanws", "河南卫视", "河南", CAT_WS, 0xFF1565C0);
-        add(39, "hubeiws", "湖北卫视", "湖北", CAT_WS, 0xFF0277BD);
-        add(40, "hunanws", "湖南卫视", "湖南", CAT_WS, 0xFFE65100);
-        add(41, "jlws", "吉林卫视", "吉林", CAT_WS, 0xFFF57C00);
-        add(42, "jsws", "江苏卫视", "江苏", CAT_WS, 0xFFC2185B);
-        add(43, "jxws", "江西卫视", "江西", CAT_WS, 0xFFAD1457);
-        add(44, "lnws", "辽宁卫视", "辽宁", CAT_WS, 0xFF6A1B9A);
-        add(45, "sdws", "山东卫视", "山东", CAT_WS, 0xFF00838F);
-        add(46, "sxws", "陕西卫视", "陕西", CAT_WS, 0xFFBF360C);
-        add(47, "szws", "深圳卫视", "深圳", CAT_WS, 0xFFD81B60);
-        add(48, "scws", "四川卫视", "四川", CAT_WS, 0xFFC62828);
-        add(49, "tjws", "天津卫视", "天津", CAT_WS, 0xFF283593);
-        add(50, "xjws", "新疆卫视", "新疆", CAT_WS, 0xFFEF6C00);
-        add(51, "ynws", "云南卫视", "云南", CAT_WS, 0xFF00695C);
-        add(52, "zjws", "浙江卫视", "浙江", CAT_WS, 0xFF1565C0);
+    /** 由 PlaylistRepo 调用，整体替换活动频道表与分组。 */
+    static void setActive(List<Ch> list, String[] cats) {
+        ALL = (list == null || list.isEmpty()) ? builtin() : new ArrayList<Ch>(list);
+        CATS = (cats == null || cats.length == 0)
+                ? new String[]{CAT_FAV, CAT_ALL} : cats;
+    }
+
+    static void resetBuiltin() {
+        ALL = builtin();
+        CATS = new String[]{CAT_FAV, CAT_ALL, CAT_CN, CAT_UHD, CAT_INTL, CAT_WS};
     }
 
     static Ch byKey(String key) {
         for (int i = 0; i < ALL.size(); i++) if (ALL.get(i).key.equals(key)) return ALL.get(i);
-        return ALL.get(0);
+        return ALL.isEmpty() ? null : ALL.get(0);
     }
 
     static int indexOf(String key) {
@@ -100,9 +134,11 @@ final class Channels {
         return 0;
     }
 
-    static String nameOf(String key) { return byKey(key).name; }
+    static String nameOf(String key) {
+        Ch c = byKey(key);
+        return c == null ? key : c.name;
+    }
 
-    /** 分类过滤；收藏集合由 Prefs 提供。 */
     static List<Ch> filter(String cat, boolean[] favs) {
         List<Ch> out = new ArrayList<Ch>();
         for (int i = 0; i < ALL.size(); i++) {
@@ -114,18 +150,10 @@ final class Channels {
         return out;
     }
 
-    /* ==================== 节目类型配色（EPG 块） ==================== */
+    /* ==================== 节目类型配色 ==================== */
 
-    /** 按节目标题关键词推导类型，返回暗色调背景。UHF 的节目块用极暗的类型色，不刺眼。 */
-    static int tintOf(String title) {
-        return tintOf(title, 0xFF1A1A1C);
-    }
+    static int tintOf(String title) { return tintOf(title, 0xFF1A1A1C); }
 
-    /**
-     * 同上，但类型不明时用频道色的极暗版本兜底：
-     * EPG 里大量节目标题（影视剧名、专题名）不含类型关键词，
-     * 一律给中性灰会显得整屏发灰；用频道色压暗可保留一点色相，更接近 UHF 的质感。
-     */
     static int tintOf(String title, int chColor) {
         if (title == null) return darkOf(chColor);
         String t = title;
@@ -141,7 +169,6 @@ final class Channels {
         return darkOf(chColor);
     }
 
-    /** 频道色压到极暗底（保留色相），亮度控制在与其余类型色同一区间。 */
     private static int darkOf(int c) {
         int r = (int) (((c >> 16) & 0xFF) * 0.13f);
         int g = (int) (((c >> 8) & 0xFF) * 0.13f);

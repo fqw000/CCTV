@@ -23,9 +23,12 @@ final class GuideScreen extends Screen {
     private int focusProg = 0;
     private int offsetRow = 0;
     private boolean loaded;
+    boolean fromPlayer;   // V10.27：由播放页菜单键呼出，确定键播放后回到播放器
 
     private final RectF clipR = new RectF();
-    private final Paint pBg = Ui.fill(Ui.BG);
+    private final Paint pBg = Ui.fill(0xA6000000);
+    private final Paint pPanel = Ui.fill(0xF0141416);
+    private final Paint pPanelStroke = Ui.stroke(0x20FFFFFF, Ui.dpf(0.8f));
     private final Paint pRowAlt = Ui.fill(0x06FFFFFF);
     private final Paint pRowFocus = Ui.fill(0x09FFFFFF);
     private final Paint pHeader = Ui.fill(0x0AFFFFFF);
@@ -92,7 +95,8 @@ final class GuideScreen extends Screen {
     private float rowH() { return Ui.dpf(44); }
     private float gridX() { return x0() + chW(); }
     private float gridW() { return getWidth() - gridX() - Ui.dpf(24); }
-    private float top() { return Ui.dpf(112); }
+    private float panelTop() { return getHeight() * 0.28f; }
+    private float top() { return panelTop() + Ui.dpf(56); }
     private int rowsVisible() { return Math.max(1, (int) Math.floor((getHeight() - Ui.dpf(30) - top()) / rowH())); }
     private float pxPerMin() { return gridW() / WINDOW_MIN; }
 
@@ -144,17 +148,23 @@ final class GuideScreen extends Screen {
     protected void onDraw(Canvas c) {
         float W = getWidth(), H = getHeight();
         c.drawRect(0, 0, W, H, pBg);
+        float pt = panelTop();
+        Ui.rr(c, Ui.contentX() - Ui.dpf(6), pt, W - Ui.dpf(20), H, Ui.dpf(16), pPanel);
+        Ui.rr(c, Ui.contentX() - Ui.dpf(6), pt, W - Ui.dpf(20), H, Ui.dpf(16), pPanelStroke);
+        c.drawRect(Ui.contentX() - Ui.dpf(6), H - Ui.dpf(16), W - Ui.dpf(20), H, pPanel);
 
         float x0 = x0(), top = top(), rh = rowH();
         float gx = gridX(), gw = gridW();
 
         // 标题
-        Ui.drawTextTop(c, "电视指南", x0, Ui.dpf(20), tTitle);
+        Ui.drawTextTop(c, "电视指南", x0, pt + Ui.dpf(10), tTitle);
 
-        // V10.14：焦点频道名 + 节目名移到节目单上方；取消底部操作提示（按键说明见设置页）
-        String info = Channels.ALL.get(focusRow).name + " · " + nowTitleOf(focusRow);
-        Ui.drawTextTop(c, Ui.cut(info, tSub, gw * 0.8f), x0 + tTitle.measureText("电视指南") + Ui.dpf(16),
-                Ui.dpf(32), tSub);
+        // 焦点频道名 + 节目名；无有效 EPG 时明确提示
+        String nowTitle = nowTitleOf(focusRow);
+        String info = Channels.ALL.get(focusRow).name + " · "
+                + ("暂无节目单".equals(nowTitle) ? "暂无节目单" : nowTitle);
+        Ui.drawTextTop(c, Ui.cut(info, tSub, gw * 0.8f),
+                x0 + tTitle.measureText("电视指南") + Ui.dpf(16), pt + Ui.dpf(22), tSub);
 
         // 表头时间轴
         c.drawRect(x0, top - Ui.dpf(26), W - Ui.dpf(24), top, pHeader);
@@ -216,15 +226,8 @@ final class GuideScreen extends Screen {
         int save = c.save();
         c.clipRect(clipR);
 
-        if (l == null) {
-            boolean loading = EpgRepo.isLoading(Channels.ALL.get(r).key);
-            String txt = loading ? "加载节目单…" : "暂无节目单";
-            float bw = gw / 8f;
-            for (int i = 0; i < 8; i++) {
-                Ui.rr(c, gx + i * bw + Ui.dpf(1), y + Ui.dpf(3), gx + (i + 1) * bw - Ui.dpf(3),
-                        y + rh - Ui.dpf(3), Ui.dpf(6), pTint);
-                c.drawText(txt, gx + i * bw + Ui.dpf(6), y + rh / 2f + Ui.dpf(3), tEmpty);
-            }
+        if (l == null || l.isEmpty()) {
+            // V10.27：无 EPG 的频道留空，不再用重复文字铺满整行。
             c.restoreToCount(save);
             return;
         }
@@ -283,7 +286,7 @@ final class GuideScreen extends Screen {
         switch (keyCode) {
             case KeyEvent.KEYCODE_DPAD_LEFT:
                 if (count > 0 && focusProg > 0) { focusProg--; ensureVisible(); invalidate(); return true; }
-                act.goHome();
+                if (!fromPlayer) act.goHome();
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
                 if (count > 0 && focusProg < count - 1) { focusProg++; ensureVisible(); invalidate(); return true; }
@@ -310,7 +313,8 @@ final class GuideScreen extends Screen {
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
                 act.playChannel(Channels.ALL.get(focusRow));
-                act.enterPlayer();
+                if (fromPlayer) act.closeGuideSheetPublic();
+                else act.enterPlayer();
                 return true;
             case KeyEvent.KEYCODE_MENU:
                 alignToNow();

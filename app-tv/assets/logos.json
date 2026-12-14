@@ -1,0 +1,1613 @@
+{
+  "meta": {
+    "source": "底层 /column/getColumnAllPager (columnId=36 电视台栏目) 的 item.mediaAsset.cover；经探针 addrs[].note 提取",
+    "extractMethod": "fetch-covers.js readProbe(): 从探针 addrs[kind=live].note 中的「封面 URL」提取",
+    "api": "POST https://api.chinaaudiovisual.cn/column/getColumnAllPager",
+    "totalLogos": 200,
+    "catalogLiveChannels": 132,
+    "catalogCovered": 132,
+    "note": "size=216*216 为台标；其它尺寸为频道/栏目封面。usedInCatalog=true 表示已用作 catalog 直播频道 poster。"
+  },
+  "logos": [
+    {
+      "channel": "CCTV-10科教",
+      "url": "https://api.chinaaudiovisual.cn/storage/216*216*c29ae12b9eef0bc09e68e3b6c191f569.jpg",
+      "width": 216,
+      "height": 216,
+      "hash": "c29ae12b9eef0bc09e68e3b6c191f569",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "CCTV-13新闻",
+      "url": "https://api.chinaaudiovisual.cn/storage/216*216*aba3f6a9f150f4645c519b200eabc6e6.jpg",
+      "width": 216,
+      "height": 216,
+      "hash": "aba3f6a9f150f4645c519b200eabc6e6",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "CCTV-17农业农村",
+      "url": "https://api.chinaaudiovisual.cn/storage/216*216*72c6ffa2223c0f3ed7e954a066e462e6.jpg",
+      "width": 216,
+      "height": 216,
+      "hash": "72c6ffa2223c0f3ed7e954a066e462e6",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "CCTV-1综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/216*216*a14b38d392c2f3aa1d8e5ebc2829c30b.jpg",
+      "width": 216,
+      "height": 216,
+      "hash": "a14b38d392c2f3aa1d8e5ebc2829c30b",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "CCTV-2财经",
+      "url": "https://api.chinaaudiovisual.cn/storage/216*216*be753c6b7b850e5bd5d6b4227a234c64.jpg",
+      "width": 216,
+      "height": 216,
+      "hash": "be753c6b7b850e5bd5d6b4227a234c64",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "CCTV-7国防军事",
+      "url": "https://api.chinaaudiovisual.cn/storage/216*216*5cec3d41650733a39f236623bddbed3d.jpg",
+      "width": 216,
+      "height": 216,
+      "hash": "5cec3d41650733a39f236623bddbed3d",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "CETV-1",
+      "url": "https://api.chinaaudiovisual.cn/storage/178*178*4addd6fa9ca82de6803aeabec68e7dfa.jpeg",
+      "width": 178,
+      "height": 178,
+      "hash": "4addd6fa9ca82de6803aeabec68e7dfa",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "CGTN-中国国际电视台",
+      "url": "https://api.chinaaudiovisual.cn/storage/536*536*562092b95dd8e7cc69bf6f8f4616b458.jpg",
+      "width": 536,
+      "height": 536,
+      "hash": "562092b95dd8e7cc69bf6f8f4616b458",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "七台河新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*b77ceae214b0c3dfa5b65031145151e6.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "b77ceae214b0c3dfa5b65031145151e6",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "三农",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*286d5314d4625f8ac5adb1d3e828748e.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "286d5314d4625f8ac5adb1d3e828748e",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "三沙卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/178*178*68cbf8f71e41ecf3809d92def8b82278.jpeg",
+      "width": 178,
+      "height": 178,
+      "hash": "68cbf8f71e41ecf3809d92def8b82278",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "上饶市广播电视台",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*e6e404c066601ddb543cad2246e9a185.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "e6e404c066601ddb543cad2246e9a185",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "东南卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/398*398*ac02c5c7b7b42c26f50e85befa2a2afe.jpg",
+      "width": 398,
+      "height": 398,
+      "hash": "ac02c5c7b7b42c26f50e85befa2a2afe",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "东方卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/398*398*8ee5c99141c419cf101d7d5aac0d1458.jpg",
+      "width": 398,
+      "height": 398,
+      "hash": "8ee5c99141c419cf101d7d5aac0d1458",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "东方卫视4K超高清",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*18f562a515d682727dc47c8e3ea02482.png",
+      "width": 600,
+      "height": 600,
+      "hash": "18f562a515d682727dc47c8e3ea02482",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "东莞新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/1080*1080*7d98c3cf9d1b3134371030376eeaea69.png",
+      "width": 1080,
+      "height": 1080,
+      "hash": "7d98c3cf9d1b3134371030376eeaea69",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "中山综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/91*101*2da441bdb17c8b70c716a61f4633ea98.jpg",
+      "width": 91,
+      "height": 101,
+      "hash": "2da441bdb17c8b70c716a61f4633ea98",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "临沧新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/1114*626*e9083e238873894cb25aa55a28d55ecb.png",
+      "width": 1114,
+      "height": 626,
+      "hash": "e9083e238873894cb25aa55a28d55ecb",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "丽江新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/1114*626*74e6372ea75e74440173f369c1e9bfde.png",
+      "width": 1114,
+      "height": 626,
+      "hash": "74e6372ea75e74440173f369c1e9bfde",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "之江记录",
+      "url": "https://api.chinaaudiovisual.cn/storage/444*444*86a10259352c53558448948171e4037a.png",
+      "width": 444,
+      "height": 444,
+      "hash": "86a10259352c53558448948171e4037a",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "乌兰察布台新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/720*720*3e4df474ac567a697b811e0a315218ef.jpg",
+      "width": 720,
+      "height": 720,
+      "hash": "3e4df474ac567a697b811e0a315218ef",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "乌海台新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/1200*1200*37e832d8eb887b27554b131b366bbadb.png",
+      "width": 1200,
+      "height": 1200,
+      "hash": "37e832d8eb887b27554b131b366bbadb",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "九江市广播电视台",
+      "url": "https://api.chinaaudiovisual.cn/storage/128*128*d0fa908697721c9cf5f167f7ab163a34.jpg",
+      "width": 128,
+      "height": 128,
+      "hash": "d0fa908697721c9cf5f167f7ab163a34",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "云南卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/177*177*f2b31adebd09e67135fbc9894b5ae311.jpg",
+      "width": 177,
+      "height": 177,
+      "hash": "f2b31adebd09e67135fbc9894b5ae311",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "亳州综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/108*108*c3156e829acdad34cefc9672e585c0b4.png",
+      "width": 108,
+      "height": 108,
+      "hash": "c3156e829acdad34cefc9672e585c0b4",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "保山综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/1114*626*dac7cba0a19c725ea26846a7a17752bd.png",
+      "width": 1114,
+      "height": 626,
+      "hash": "dac7cba0a19c725ea26846a7a17752bd",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "公共新闻",
+      "url": "https://api.chinaaudiovisual.cn/storage/444*444*e783bc08c8c70468cfe28f82a2d3b34f.png",
+      "width": 444,
+      "height": 444,
+      "hash": "e783bc08c8c70468cfe28f82a2d3b34f",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "兴安盟台新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/615*615*899d7cb6e9ae0697c9bdfc02b5929ee0.jpg",
+      "width": 615,
+      "height": 615,
+      "hash": "899d7cb6e9ae0697c9bdfc02b5929ee0",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "兵团卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/398*398*d624b4e3731f93214e48bd740dc2383e.jpg",
+      "width": 398,
+      "height": 398,
+      "hash": "d624b4e3731f93214e48bd740dc2383e",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "内蒙古卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/177*177*14e0d10ca663545f16af3352d700ef17.jpg",
+      "width": 177,
+      "height": 177,
+      "hash": "14e0d10ca663545f16af3352d700ef17",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "内蒙古广播电视台农牧频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*ffef0d1e082f8ee84a3a452a783a5e00.png",
+      "width": 900,
+      "height": 900,
+      "hash": "ffef0d1e082f8ee84a3a452a783a5e00",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "内蒙古广播电视台少儿频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*077abd4ec2517f7276807be8eaae6b82.png",
+      "width": 900,
+      "height": 900,
+      "hash": "077abd4ec2517f7276807be8eaae6b82",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "内蒙古广播电视台文体娱乐频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*64bcaf0ccc311a9126772cef8b71d3c3.png",
+      "width": 900,
+      "height": 900,
+      "hash": "64bcaf0ccc311a9126772cef8b71d3c3",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "内蒙古广播电视台新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*1be1de8d029d8512390cf06cab017167.png",
+      "width": 900,
+      "height": 900,
+      "hash": "1be1de8d029d8512390cf06cab017167",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "内蒙古广播电视台经济生活频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*7a733a426ad24ad9b2f216f37f4d969f.png",
+      "width": 900,
+      "height": 900,
+      "hash": "7a733a426ad24ad9b2f216f37f4d969f",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "内蒙古广播电视台蒙古语文化频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*cc3de100645ea111a8ea17cd1babf0ce.png",
+      "width": 900,
+      "height": 900,
+      "hash": "cc3de100645ea111a8ea17cd1babf0ce",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "内蒙古蒙古语卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*efbaccfaa7dee1ff0888f6316c98a0e1.png",
+      "width": 900,
+      "height": 900,
+      "hash": "efbaccfaa7dee1ff0888f6316c98a0e1",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "包头台新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/372*365*b0af45ed3bee1479b884e61a1f10d4f0.jpg",
+      "width": 372,
+      "height": 365,
+      "hash": "b0af45ed3bee1479b884e61a1f10d4f0",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "北京卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/880*880*f5f23f31372b6123516e7cb5351e0d41.jpg",
+      "width": 880,
+      "height": 880,
+      "hash": "f5f23f31372b6123516e7cb5351e0d41",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "北京卫视4K超高清",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*715b56f60e11709566b846c1391d94b1.png",
+      "width": 600,
+      "height": 600,
+      "hash": "715b56f60e11709566b846c1391d94b1",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "南昌市广播电视台",
+      "url": "https://api.chinaaudiovisual.cn/storage/128*128*eedb7f8b544f3c9e86d365abe5e4689a.jpg",
+      "width": 128,
+      "height": 128,
+      "hash": "eedb7f8b544f3c9e86d365abe5e4689a",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "厦门卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/177*177*a067fcba33fc5d4f5cfff9bf2a93b75e.jpg",
+      "width": 177,
+      "height": 177,
+      "hash": "a067fcba33fc5d4f5cfff9bf2a93b75e",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "吉安市广播电视台",
+      "url": "https://api.chinaaudiovisual.cn/storage/128*128*c8acda8d79dfd6551d32933ef3194508.jpg",
+      "width": 128,
+      "height": 128,
+      "hash": "c8acda8d79dfd6551d32933ef3194508",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "吉林乡村频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/500*500*7648c62c98a6fa13c3c2eb7b336b80ed.jpg",
+      "width": 500,
+      "height": 500,
+      "hash": "7648c62c98a6fa13c3c2eb7b336b80ed",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "吉林卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/177*177*97d76aa6bd5aa79f1394436c71c8ba43.jpg",
+      "width": 177,
+      "height": 177,
+      "hash": "97d76aa6bd5aa79f1394436c71c8ba43",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "吉林影视频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/500*500*b7f92a429aa8fc9bcd016778c51df507.jpg",
+      "width": 500,
+      "height": 500,
+      "hash": "b7f92a429aa8fc9bcd016778c51df507",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "吉林新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/372*375*f7f20642c7043fbd5f3bfbc897787868.png",
+      "width": 372,
+      "height": 375,
+      "hash": "f7f20642c7043fbd5f3bfbc897787868",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "吉林生活频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/500*500*e54de9ad48b3960ea3c0bcd4f88663bf.jpg",
+      "width": 500,
+      "height": 500,
+      "hash": "e54de9ad48b3960ea3c0bcd4f88663bf",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "吉林综艺文化频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/500*500*2934944d92e21a3938204e4b07a33bb8.jpg",
+      "width": 500,
+      "height": 500,
+      "hash": "2934944d92e21a3938204e4b07a33bb8",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "吉林都市频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/500*500*8bc2c6f8ace86ffae6ed8d33b859978c.jpg",
+      "width": 500,
+      "height": 500,
+      "hash": "8bc2c6f8ace86ffae6ed8d33b859978c",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "吕梁新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/1254*1254*ad17ff30da0f0646b4d3aeb3bdd190f5.png",
+      "width": 1254,
+      "height": 1254,
+      "hash": "ad17ff30da0f0646b4d3aeb3bdd190f5",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "呼伦贝尔台新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/300*300*2a676ca43c1c65b835e056bfaee303a2.png",
+      "width": 300,
+      "height": 300,
+      "hash": "2a676ca43c1c65b835e056bfaee303a2",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "呼和浩特台新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/232*232*63597900f87c7bd2c5874aa4ce75531d.jpg",
+      "width": 232,
+      "height": 232,
+      "hash": "63597900f87c7bd2c5874aa4ce75531d",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "四川卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/387*335*b6dd145761eb653159be384b2b57eb97.png",
+      "width": 387,
+      "height": 335,
+      "hash": "b6dd145761eb653159be384b2b57eb97",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "四川卫视4K超高清",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*ee3a1d36962903c802da2e11a2c4dd0e.png",
+      "width": 600,
+      "height": 600,
+      "hash": "ee3a1d36962903c802da2e11a2c4dd0e",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "四平新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/378*379*beb4d5c7c2557ce6086ce942ba329eba.png",
+      "width": 378,
+      "height": 379,
+      "hash": "beb4d5c7c2557ce6086ce942ba329eba",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "大兴安岭新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*a44dc891aee3e506c15c1c36c65d40e9.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "a44dc891aee3e506c15c1c36c65d40e9",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "大理新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/1114*626*804273fd2423ce69c695f65db6ceae18.png",
+      "width": 1114,
+      "height": 626,
+      "hash": "804273fd2423ce69c695f65db6ceae18",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "天津卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/268*280*73dc8e96073ce567ca26620a0ad6e8cb.jpg",
+      "width": 268,
+      "height": 280,
+      "hash": "73dc8e96073ce567ca26620a0ad6e8cb",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "孝感新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/6000*6000*7eb337bc8b3ebb449712fb31a945377b.jpg",
+      "width": 6000,
+      "height": 6000,
+      "hash": "7eb337bc8b3ebb449712fb31a945377b",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "孝感生活",
+      "url": "https://api.chinaaudiovisual.cn/storage/6000*6000*8d45d5ef1a586f2cc07aea33f27dcafc.jpg",
+      "width": 6000,
+      "height": 6000,
+      "hash": "8d45d5ef1a586f2cc07aea33f27dcafc",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "宁夏公共频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/1224*1214*622a8bcf8f78ad760fc4cecc613ee4f0.png",
+      "width": 1224,
+      "height": 1214,
+      "hash": "622a8bcf8f78ad760fc4cecc613ee4f0",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "宁夏卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/178*178*ee5df4e323b96c00fe46564dc36bdba0.jpeg",
+      "width": 178,
+      "height": 178,
+      "hash": "ee5df4e323b96c00fe46564dc36bdba0",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "安徽公共频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/650*650*63a34dca063302c8297c5d3c5cd1eb99.jpg",
+      "width": 650,
+      "height": 650,
+      "hash": "63a34dca063302c8297c5d3c5cd1eb99",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "安徽农业科教频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/650*650*4c35331488710acc5090e67728bab8ec.jpg",
+      "width": 650,
+      "height": 650,
+      "hash": "4c35331488710acc5090e67728bab8ec",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "安徽卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/179*173*7e99564477d9426c145bd3e6b48fc616.jpg",
+      "width": 179,
+      "height": 173,
+      "hash": "7e99564477d9426c145bd3e6b48fc616",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "安徽国际频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/650*650*4e795513ca985bb85da9b6998009e906.jpg",
+      "width": 650,
+      "height": 650,
+      "hash": "4e795513ca985bb85da9b6998009e906",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "安徽影视频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/650*650*6ec8862ee063d1d160d7c98a0d7e35c8.jpg",
+      "width": 650,
+      "height": 650,
+      "hash": "6ec8862ee063d1d160d7c98a0d7e35c8",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "安徽经济生活频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/650*650*bff50b8271f66cd5f54ea761a6c8ea3e.jpg",
+      "width": 650,
+      "height": 650,
+      "hash": "bff50b8271f66cd5f54ea761a6c8ea3e",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "安徽综艺体育频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/650*650*d0270435bcbd5fdb7ea484aaa365c2a8.jpg",
+      "width": 650,
+      "height": 650,
+      "hash": "d0270435bcbd5fdb7ea484aaa365c2a8",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "宜昌新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/6000*6000*f06dd934fc5f23c2291cd734e0334764.jpg",
+      "width": 6000,
+      "height": 6000,
+      "hash": "f06dd934fc5f23c2291cd734e0334764",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "宜昌旅游生活",
+      "url": "https://api.chinaaudiovisual.cn/storage/6000*6000*b6b6d07e665b56462ea228c173fe309b.jpg",
+      "width": 6000,
+      "height": 6000,
+      "hash": "b6b6d07e665b56462ea228c173fe309b",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "宜春市广播电视台",
+      "url": "https://api.chinaaudiovisual.cn/storage/128*128*f0b1b3bb766c5e753eae375bcc54e697.jpg",
+      "width": 128,
+      "height": 128,
+      "hash": "f0b1b3bb766c5e753eae375bcc54e697",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "宣城综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/108*108*7f13f8f21de2265bfdf66f8fd363d182.jpg",
+      "width": 108,
+      "height": 108,
+      "hash": "7f13f8f21de2265bfdf66f8fd363d182",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "宿州新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/108*108*1180a91945425bcd85d33f7e6286efee.png",
+      "width": 108,
+      "height": 108,
+      "hash": "1180a91945425bcd85d33f7e6286efee",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "少儿科教",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*c4ff67f072ede5360a9d1a46ffa4c448.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "c4ff67f072ede5360a9d1a46ffa4c448",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "山东卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/134*131*496456cec1e5f8350f32eb40bb535a79.jpg",
+      "width": 134,
+      "height": 131,
+      "hash": "496456cec1e5f8350f32eb40bb535a79",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "山东卫视4K超高清",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*808474989d40f909ed30c8e4e2f5dd2a.png",
+      "width": 600,
+      "height": 600,
+      "hash": "808474989d40f909ed30c8e4e2f5dd2a",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "山东教育卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/178*178*30af7ddd2a2c0a7c85cbfc261071b6b3.jpeg",
+      "width": 178,
+      "height": 178,
+      "hash": "30af7ddd2a2c0a7c85cbfc261071b6b3",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "山西卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/177*177*4278de589d722fb3475334bf396edb45.jpg",
+      "width": 177,
+      "height": 177,
+      "hash": "4278de589d722fb3475334bf396edb45",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "巴中综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/1764*1770*297117e4c7026fa9dee1f83c79f238d0.png",
+      "width": 1764,
+      "height": 1770,
+      "hash": "297117e4c7026fa9dee1f83c79f238d0",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "巴彦淖尔台新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/720*576*8632480c0250b22747fe5dcc2e9e2b70.jpg",
+      "width": 720,
+      "height": 576,
+      "hash": "8632480c0250b22747fe5dcc2e9e2b70",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "常州新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*fc13fd4a57ae9e322ed44a351d606ef9.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "fc13fd4a57ae9e322ed44a351d606ef9",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "常德新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*6a9168cf4485647f2c4c68529ec9f178.jpg",
+      "width": 900,
+      "height": 900,
+      "hash": "6a9168cf4485647f2c4c68529ec9f178",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "广东卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/177*177*496f835d0bce1b6efe0fcdd968116bc9.jpg",
+      "width": 177,
+      "height": 177,
+      "hash": "496f835d0bce1b6efe0fcdd968116bc9",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "广东卫视4K超高清",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*7d137264eb660e947d5de4ed3a40596a.png",
+      "width": 600,
+      "height": 600,
+      "hash": "7d137264eb660e947d5de4ed3a40596a",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "广州综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/341*193*5a33098bfe1a2524642c2492d2f9481c.jpg",
+      "width": 341,
+      "height": 193,
+      "hash": "5a33098bfe1a2524642c2492d2f9481c",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "广西卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/177*177*7c8c67d1d8b5b92d29b4eb5a1e114233.jpg",
+      "width": 177,
+      "height": 177,
+      "hash": "7c8c67d1d8b5b92d29b4eb5a1e114233",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "延边卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/445*440*6b8d678d90d8c5798297abffa9268452.png",
+      "width": 445,
+      "height": 440,
+      "hash": "6b8d678d90d8c5798297abffa9268452",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "德宏新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/1114*626*f2d6a482d1e7e1383cecce0eb2f5461b.png",
+      "width": 1114,
+      "height": 626,
+      "hash": "f2d6a482d1e7e1383cecce0eb2f5461b",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "怒江新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/1114*626*163c23a66cc66d9c4bcdae8dfd37cd7d.png",
+      "width": 1114,
+      "height": 626,
+      "hash": "163c23a66cc66d9c4bcdae8dfd37cd7d",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "惠州新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/61*58*71458c7af664740e3a74e30b8dadbc45.png",
+      "width": 61,
+      "height": 58,
+      "hash": "71458c7af664740e3a74e30b8dadbc45",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "抚州市广播电视台",
+      "url": "https://api.chinaaudiovisual.cn/storage/128*128*eed5d9ee755892e679f58848e65bad20.jpg",
+      "width": 128,
+      "height": 128,
+      "hash": "eed5d9ee755892e679f58848e65bad20",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "拉萨汉语综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/675*675*024968ad9827c1da141b1993756f32c9.jpg",
+      "width": 675,
+      "height": 675,
+      "hash": "024968ad9827c1da141b1993756f32c9",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "教科影视",
+      "url": "https://api.chinaaudiovisual.cn/storage/444*444*ecc790197e59dd456cca21099ca15d8c.png",
+      "width": 444,
+      "height": 444,
+      "hash": "ecc790197e59dd456cca21099ca15d8c",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "文山综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/1114*626*b16ac48caf5c5ee96e26804de61d17c6.png",
+      "width": 1114,
+      "height": 626,
+      "hash": "b16ac48caf5c5ee96e26804de61d17c6",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "文旅体育",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*97d2660ec1eb4f5b4789972191d57c22.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "97d2660ec1eb4f5b4789972191d57c22",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "新余市广播电视台",
+      "url": "https://api.chinaaudiovisual.cn/storage/128*128*47594497c3d3a0770328b51522c730aa.jpg",
+      "width": 128,
+      "height": 128,
+      "hash": "47594497c3d3a0770328b51522c730aa",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "新疆卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/398*398*65451fd1b504ab984322e771268d16d8.jpg",
+      "width": 398,
+      "height": 398,
+      "hash": "65451fd1b504ab984322e771268d16d8",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "日喀则汉语",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*7731771fb7d60d20d5d78058e70dca13.jpg",
+      "width": 900,
+      "height": 900,
+      "hash": "7731771fb7d60d20d5d78058e70dca13",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "日喀则藏语",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*631ae2b2efdf869a588411f775a24dd3.jpg",
+      "width": 900,
+      "height": 900,
+      "hash": "631ae2b2efdf869a588411f775a24dd3",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "昭通综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/1114*626*4cfc241b8285c5fe535eab657cb0af64.png",
+      "width": 1114,
+      "height": 626,
+      "hash": "4cfc241b8285c5fe535eab657cb0af64",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "晋中新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*25f14d0f1962a7f430f394a9286360a7.jpg",
+      "width": 900,
+      "height": 900,
+      "hash": "25f14d0f1962a7f430f394a9286360a7",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "景德镇市广播电视台",
+      "url": "https://api.chinaaudiovisual.cn/storage/128*128*1056845d7cfcd1ed967a56bd0e0ab318.jpg",
+      "width": 128,
+      "height": 128,
+      "hash": "1056845d7cfcd1ed967a56bd0e0ab318",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "曲靖综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/1114*626*132f22c075ca04da1545fe5790499a64.png",
+      "width": 1114,
+      "height": 626,
+      "hash": "132f22c075ca04da1545fe5790499a64",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "朔州新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/1254*1254*dcdd1f7c9ba12f609451ba5c8cc078b5.png",
+      "width": 1254,
+      "height": 1254,
+      "hash": "dcdd1f7c9ba12f609451ba5c8cc078b5",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "朔州生活娱乐",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*ad1e9a2ab7aeff3714d5802bc8754ba2.jpg",
+      "width": 900,
+      "height": 900,
+      "hash": "ad1e9a2ab7aeff3714d5802bc8754ba2",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "杭州电视台综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*f8ab4a0995ad3e13fbfc6ce4008c0d87.jpg",
+      "width": 900,
+      "height": 900,
+      "hash": "f8ab4a0995ad3e13fbfc6ce4008c0d87",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "梅州综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/633*633*cd2e93f92c3e5eec01910f9d52d290a1.png",
+      "width": 633,
+      "height": 633,
+      "hash": "cd2e93f92c3e5eec01910f9d52d290a1",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "楚雄新闻频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/2225*1252*086ea453ed66d1d7e301aa3f87bc5381.png",
+      "width": 2225,
+      "height": 1252,
+      "hash": "086ea453ed66d1d7e301aa3f87bc5381",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "民生休闲",
+      "url": "https://api.chinaaudiovisual.cn/storage/444*444*9dae5c803a729dd381b8a99a92724055.png",
+      "width": 444,
+      "height": 444,
+      "hash": "9dae5c803a729dd381b8a99a92724055",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "汕尾新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/99*102*49311b38cd368bc3065689b9004eeb13.png",
+      "width": 99,
+      "height": 102,
+      "hash": "49311b38cd368bc3065689b9004eeb13",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "江苏优漫卡通频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/230*194*d78a2a99af8bc6d12637cb5672a8923c.jpg",
+      "width": 230,
+      "height": 194,
+      "hash": "d78a2a99af8bc6d12637cb5672a8923c",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "江苏体育休闲频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*3ba1e02867353771670b5ba63a64a25f.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "3ba1e02867353771670b5ba63a64a25f",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "江苏卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/161*165*e1c2607814c610da94293df1f89bdf21.jpg",
+      "width": 161,
+      "height": 165,
+      "hash": "e1c2607814c610da94293df1f89bdf21",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "江苏卫视4K超高清",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*d976098da312c95484ada807ea39c151.png",
+      "width": 600,
+      "height": 600,
+      "hash": "d976098da312c95484ada807ea39c151",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "江苏城市频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*79d8c80084554c98029bb199c52f8cb5.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "79d8c80084554c98029bb199c52f8cb5",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "江苏影视频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*4fd7d8b276bdc6cab083f7599e0c5d78.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "4fd7d8b276bdc6cab083f7599e0c5d78",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "江苏新闻频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*73e6471b642623f7e7aa7056ff78e341.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "73e6471b642623f7e7aa7056ff78e341",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "江苏综艺频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*ebd076305b7f136cdc83bb3feddbf6c4.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "ebd076305b7f136cdc83bb3feddbf6c4",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "江西公共·农业频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*dd6e9d9213a41e54de9bfe649e13793c.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "dd6e9d9213a41e54de9bfe649e13793c",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "江西卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/177*177*ab58cfe6479dcea6b1d3778c94d0a569.jpg",
+      "width": 177,
+      "height": 177,
+      "hash": "ab58cfe6479dcea6b1d3778c94d0a569",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "江西少儿频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*3dae5c00c5fad94fefca6efe808bb549.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "3dae5c00c5fad94fefca6efe808bb549",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "江西新闻频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*bd4a5dd2d105c8873f056852a105a4c8.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "bd4a5dd2d105c8873f056852a105a4c8",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "江西经济·生活频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*2bcb98e4ad121656b56f5800d76a74c8.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "2bcb98e4ad121656b56f5800d76a74c8",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "江西都市频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*116202b1d45070b555920cfe7ce88f13.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "116202b1d45070b555920cfe7ce88f13",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "江门综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/1388*1372*123aa7dc4155fa409999dd6ac2b44928.jpg",
+      "width": 1388,
+      "height": 1372,
+      "hash": "123aa7dc4155fa409999dd6ac2b44928",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "河北卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/177*177*a577413589667a4c846e7409da5d991f.jpg",
+      "width": 177,
+      "height": 177,
+      "hash": "a577413589667a4c846e7409da5d991f",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "河南卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/177*177*ed44efa9f918deeaa39cb181f5363bec.jpg",
+      "width": 177,
+      "height": 177,
+      "hash": "ed44efa9f918deeaa39cb181f5363bec",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "河源综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/61*61*665d1dbc00648d8bfcc7b59671a7c60b.png",
+      "width": 61,
+      "height": 61,
+      "hash": "665d1dbc00648d8bfcc7b59671a7c60b",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "浙江卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/164*159*348db9385fafc85f63398c13d82cd4c3.jpg",
+      "width": 164,
+      "height": 159,
+      "hash": "348db9385fafc85f63398c13d82cd4c3",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "浙江卫视4K超高清",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*735ebdb9eabbe5345f43d89ef9bf7a8e.png",
+      "width": 600,
+      "height": 600,
+      "hash": "735ebdb9eabbe5345f43d89ef9bf7a8e",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "浙江国际",
+      "url": "https://api.chinaaudiovisual.cn/storage/444*444*e2af7f7be398bf51a7ad877b6af8a1ff.png",
+      "width": 444,
+      "height": 444,
+      "hash": "e2af7f7be398bf51a7ad877b6af8a1ff",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "浙江少儿",
+      "url": "https://api.chinaaudiovisual.cn/storage/2852*2852*6d45be5cceed73a1b3afd61438705380.png",
+      "width": 2852,
+      "height": 2852,
+      "hash": "6d45be5cceed73a1b3afd61438705380",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "海南卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/145*155*c9baa7a2dd5b8f84763175eecd954961.jpg",
+      "width": 145,
+      "height": 155,
+      "hash": "c9baa7a2dd5b8f84763175eecd954961",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "淮北新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/108*108*4457ca6a5b26839bb6f275cd04b017a4.png",
+      "width": 108,
+      "height": 108,
+      "hash": "4457ca6a5b26839bb6f275cd04b017a4",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "深圳卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/178*178*c29ab26ae7833e415cbd873918388fc7.jpeg",
+      "width": 178,
+      "height": 178,
+      "hash": "c29ab26ae7833e415cbd873918388fc7",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "深圳卫视4K超高清",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*e00c784f5c2e3f7ed621921ce4460b83.png",
+      "width": 600,
+      "height": 600,
+      "hash": "e00c784f5c2e3f7ed621921ce4460b83",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "温州新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*fbc9db088a985686d7d16678479cf923.jpg",
+      "width": 900,
+      "height": 900,
+      "hash": "fbc9db088a985686d7d16678479cf923",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "湖北卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/177*177*b0d6d55f931e1bed5316418797f50271.jpg",
+      "width": 177,
+      "height": 177,
+      "hash": "b0d6d55f931e1bed5316418797f50271",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "湖南卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/375*328*a7f9fcef80a5eb91bcc901989c4d445b.png",
+      "width": 375,
+      "height": 328,
+      "hash": "a7f9fcef80a5eb91bcc901989c4d445b",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "湖南卫视4K超高清",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*5b61bfe63da8b441d3009a171b1ea1ba.png",
+      "width": 600,
+      "height": 600,
+      "hash": "5b61bfe63da8b441d3009a171b1ea1ba",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "湛江新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/166*166*a1bcf8a919271bb4a5339ebba5fd43ff.jpg",
+      "width": 166,
+      "height": 166,
+      "hash": "a1bcf8a919271bb4a5339ebba5fd43ff",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "潮州新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/100*100*67dafbbd140c7ae869567ed11b004555.jpg",
+      "width": 100,
+      "height": 100,
+      "hash": "67dafbbd140c7ae869567ed11b004555",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "玉溪新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/1114*626*352faa9d0b7c3675bc647e6defa408a0.png",
+      "width": 1114,
+      "height": 626,
+      "hash": "352faa9d0b7c3675bc647e6defa408a0",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "珠海新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/919*795*36a8f27d932b92bfe49202347b358ba6.jpg",
+      "width": 919,
+      "height": 795,
+      "hash": "36a8f27d932b92bfe49202347b358ba6",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "甘肃卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/398*398*a1fea72f0bbb9258dda591929cbe6cd5.jpg",
+      "width": 398,
+      "height": 398,
+      "hash": "a1fea72f0bbb9258dda591929cbe6cd5",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "白城新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/378*380*4a3df36f757ececcfd3594f262c620da.png",
+      "width": 378,
+      "height": 380,
+      "hash": "4a3df36f757ececcfd3594f262c620da",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "白山新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/346*353*08f4c4910aee4607db9b1707623099c2.png",
+      "width": 346,
+      "height": 353,
+      "hash": "08f4c4910aee4607db9b1707623099c2",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "红河综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/1114*626*b9c62eab9a4815b0f41ec70c7ff15223.png",
+      "width": 1114,
+      "height": 626,
+      "hash": "b9c62eab9a4815b0f41ec70c7ff15223",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "经济生活",
+      "url": "https://api.chinaaudiovisual.cn/storage/444*444*f681e9f8157b18f1018fe6a1041fab16.png",
+      "width": 444,
+      "height": 444,
+      "hash": "f681e9f8157b18f1018fe6a1041fab16",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "芜湖新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/108*108*4a2e30150d91973cfd2f68a59cc1efae.png",
+      "width": 108,
+      "height": 108,
+      "hash": "4a2e30150d91973cfd2f68a59cc1efae",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "茂名综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/242*214*58769f63af2c095431fe73005cda066e.jpg",
+      "width": 242,
+      "height": 214,
+      "hash": "58769f63af2c095431fe73005cda066e",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "荆门新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/6000*6000*d50e32382d74c55f6ed219e809df2954.jpg",
+      "width": 6000,
+      "height": 6000,
+      "hash": "d50e32382d74c55f6ed219e809df2954",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "萍乡市广播电视台",
+      "url": "https://api.chinaaudiovisual.cn/storage/130*130*5bac4ff7c7731bd7156e5ac2168a3144.jpg",
+      "width": 130,
+      "height": 130,
+      "hash": "5bac4ff7c7731bd7156e5ac2168a3144",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "藏语卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*cd270257840ff95d90fa8b2a7c8975cd.jpg",
+      "width": 900,
+      "height": 900,
+      "hash": "cd270257840ff95d90fa8b2a7c8975cd",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "蚌埠新闻",
+      "url": "https://api.chinaaudiovisual.cn/storage/108*108*e90bd6da3400edb9abb442270b7f961e.png",
+      "width": 108,
+      "height": 108,
+      "hash": "e90bd6da3400edb9abb442270b7f961e",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "衢州新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*a988a8d4afcae397f87d2c5b04843024.jpg",
+      "width": 900,
+      "height": 900,
+      "hash": "a988a8d4afcae397f87d2c5b04843024",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "襄阳经济生活",
+      "url": "https://api.chinaaudiovisual.cn/storage/1254*1254*aadf89825bfe2042168f405c2d32148c.jpg",
+      "width": 1254,
+      "height": 1254,
+      "hash": "aadf89825bfe2042168f405c2d32148c",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "西藏卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/177*177*e715bf049232a47f7973498601ca67b7.jpg",
+      "width": 177,
+      "height": 177,
+      "hash": "e715bf049232a47f7973498601ca67b7",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "贵州卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/248*235*6f2f3e1d491c54b0a9f5f5cd1d5c55d9.png",
+      "width": 248,
+      "height": 235,
+      "hash": "6f2f3e1d491c54b0a9f5f5cd1d5c55d9",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "赤峰台新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/294*294*79584a695509b37e1d216706cd578cee.jpg",
+      "width": 294,
+      "height": 294,
+      "hash": "79584a695509b37e1d216706cd578cee",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "辽宁卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/739*739*400e4181e27c5ffed268b27dc2a34c20.jpg",
+      "width": 739,
+      "height": 739,
+      "hash": "400e4181e27c5ffed268b27dc2a34c20",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "辽源新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/377*379*51409437c341fe3d3e509bf1ea52e773.png",
+      "width": 377,
+      "height": 379,
+      "hash": "51409437c341fe3d3e509bf1ea52e773",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "迪庆新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/1114*626*de1bc83f805e6bc27608d28b2e8b3511.png",
+      "width": 1114,
+      "height": 626,
+      "hash": "de1bc83f805e6bc27608d28b2e8b3511",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "通化新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/359*378*5f2ca6ef920edfbeed15d02c373e3461.png",
+      "width": 359,
+      "height": 378,
+      "hash": "5f2ca6ef920edfbeed15d02c373e3461",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "通辽台新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/272*264*60e0d9c3ce5dce1aaca3c15073e14679.jpg",
+      "width": 272,
+      "height": 264,
+      "hash": "60e0d9c3ce5dce1aaca3c15073e14679",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "郴州新闻",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*9ac2a347d8c1cc89c478cccbcf76e92b.jpg",
+      "width": 900,
+      "height": 900,
+      "hash": "9ac2a347d8c1cc89c478cccbcf76e92b",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "都市",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*ba358ce7d588394ec645c479943b1de1.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "ba358ce7d588394ec645c479943b1de1",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "鄂尔多斯台新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/862*862*37ed36dbdf24332d71b777b57c6b49ca.jpg",
+      "width": 862,
+      "height": 862,
+      "hash": "37ed36dbdf24332d71b777b57c6b49ca",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "重庆卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*d783bdd2433659c6bf9be26c8993a4c6.jpg",
+      "width": 900,
+      "height": 900,
+      "hash": "d783bdd2433659c6bf9be26c8993a4c6",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "重庆新闻",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*f8ed03966a61cc0c7a3fa2e524caaff9.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "f8ed03966a61cc0c7a3fa2e524caaff9",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "金鹰卡通",
+      "url": "https://api.chinaaudiovisual.cn/storage/178*178*0b3a18237c2c41ea1ff95f45c29dfa35.jpeg",
+      "width": 178,
+      "height": 178,
+      "hash": "0b3a18237c2c41ea1ff95f45c29dfa35",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "钱江都市",
+      "url": "https://api.chinaaudiovisual.cn/storage/444*444*4f9bc132af5fb660433eed8b397a6295.png",
+      "width": 444,
+      "height": 444,
+      "hash": "4f9bc132af5fb660433eed8b397a6295",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "锡林郭勒盟台新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/201*183*d94df785aea604020674fe5593934494.jpg",
+      "width": 201,
+      "height": 183,
+      "hash": "d94df785aea604020674fe5593934494",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "长春综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/494*494*9aeab75868da514030759f39555b3389.png",
+      "width": 494,
+      "height": 494,
+      "hash": "9aeab75868da514030759f39555b3389",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "长沙政法",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*10aa2a219f8056ee70a29a7ba5ebedb0.jpg",
+      "width": 900,
+      "height": 900,
+      "hash": "10aa2a219f8056ee70a29a7ba5ebedb0",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "长沙文旅",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*0fe9a7f66f67feeeb344ee1e21908e16.jpg",
+      "width": 900,
+      "height": 900,
+      "hash": "0fe9a7f66f67feeeb344ee1e21908e16",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "长沙新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*c7d85b1bb02922a06765a712c2523e5a.jpg",
+      "width": 900,
+      "height": 900,
+      "hash": "c7d85b1bb02922a06765a712c2523e5a",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "长沙移动电视",
+      "url": "https://api.chinaaudiovisual.cn/storage/900*900*c14060ecf8ef5d5f3b3ecba1e7fb257a.jpg",
+      "width": 900,
+      "height": 900,
+      "hash": "c14060ecf8ef5d5f3b3ecba1e7fb257a",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "阳江综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/100*100*95411deb9a13e65fb0613ee00902f626.jpg",
+      "width": 100,
+      "height": 100,
+      "hash": "95411deb9a13e65fb0613ee00902f626",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "阿拉善盟台新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/1181*1181*2729909bb9617dde7ec34b4087d938ea.jpg",
+      "width": 1181,
+      "height": 1181,
+      "hash": "2729909bb9617dde7ec34b4087d938ea",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "陕西卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/268*280*71fb629e651750a2c50434064d417516.jpg",
+      "width": 268,
+      "height": 280,
+      "hash": "71fb629e651750a2c50434064d417516",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "随州农村",
+      "url": "https://api.chinaaudiovisual.cn/storage/6000*6000*8b60bcfbeeba95b6f1aa8041f2d4e255.jpg",
+      "width": 6000,
+      "height": 6000,
+      "hash": "8b60bcfbeeba95b6f1aa8041f2d4e255",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "随州综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/6000*6000*60ab907ffa3e30b13384f990d5dc3ca3.jpg",
+      "width": 6000,
+      "height": 6000,
+      "hash": "60ab907ffa3e30b13384f990d5dc3ca3",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "青海卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/398*398*58cfb505a3d267ee99048bd362d83635.jpg",
+      "width": 398,
+      "height": 398,
+      "hash": "58cfb505a3d267ee99048bd362d83635",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "韶关新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/1024*969*0fbfffe208874660d45a44480da066f8.png",
+      "width": 1024,
+      "height": 969,
+      "hash": "0fbfffe208874660d45a44480da066f8",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "鹤岗新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/1024*1024*7ff14b13e9d0356008c7afa3192923ba.png",
+      "width": 1024,
+      "height": 1024,
+      "hash": "7ff14b13e9d0356008c7afa3192923ba",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "鹰潭市广播电视台",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*4190d3879c8885b9ef89a9a5a3012ba6.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "4190d3879c8885b9ef89a9a5a3012ba6",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "黄冈新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/6000*6000*728d90390e675ff66bd85cab890debb5.jpg",
+      "width": 6000,
+      "height": 6000,
+      "hash": "728d90390e675ff66bd85cab890debb5",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "黄山新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/108*108*83b11d0ac8c383a0f3ec5953a0f2a919.png",
+      "width": 108,
+      "height": 108,
+      "hash": "83b11d0ac8c383a0f3ec5953a0f2a919",
+      "usedInCatalog": false
+    },
+    {
+      "channel": "黄石新闻综合",
+      "url": "https://api.chinaaudiovisual.cn/storage/6000*6000*4c02226323999abe2db618800e80303c.jpg",
+      "width": 6000,
+      "height": 6000,
+      "hash": "4c02226323999abe2db618800e80303c",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "黑河新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/500*500*1a53b0fbe6c5b6346396015dd0f44e61.jpg",
+      "width": 500,
+      "height": 500,
+      "hash": "1a53b0fbe6c5b6346396015dd0f44e61",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "黑龙江农业・科教频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/800*800*7bd6298b0874144c4df71908d8cf2c28.jpg",
+      "width": 800,
+      "height": 800,
+      "hash": "7bd6298b0874144c4df71908d8cf2c28",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "黑龙江卫视",
+      "url": "https://api.chinaaudiovisual.cn/storage/177*177*0e677a8a69f6937014abb1cf6f580b9f.jpg",
+      "width": 177,
+      "height": 177,
+      "hash": "0e677a8a69f6937014abb1cf6f580b9f",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "黑龙江影视频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/800*800*73ba006db051f73d384dc208a4e657fb.jpg",
+      "width": 800,
+      "height": 800,
+      "hash": "73ba006db051f73d384dc208a4e657fb",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "黑龙江文体频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/800*800*9d61dd59dc6fc5910b43b4c52b41a04e.jpg",
+      "width": 800,
+      "height": 800,
+      "hash": "9d61dd59dc6fc5910b43b4c52b41a04e",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "黑龙江新闻法治频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/800*800*b44b5ba731aef191debd29f8f44103e6.jpg",
+      "width": 800,
+      "height": 800,
+      "hash": "b44b5ba731aef191debd29f8f44103e6",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "黑龙江都市频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/800*800*d33c065e2c561b1cb4ac93a299ff0947.jpg",
+      "width": 800,
+      "height": 800,
+      "hash": "d33c065e2c561b1cb4ac93a299ff0947",
+      "usedInCatalog": true
+    },
+    {
+      "channel": "齐齐哈尔新闻综合频道",
+      "url": "https://api.chinaaudiovisual.cn/storage/600*600*b2c9f59ac37485fa2547fa2b15f93123.jpg",
+      "width": 600,
+      "height": 600,
+      "hash": "b2c9f59ac37485fa2547fa2b15f93123",
+      "usedInCatalog": false
+    }
+  ]
+}

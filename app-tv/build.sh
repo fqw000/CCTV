@@ -66,6 +66,7 @@ echo "[2/6] aapt2 link（R.java + 基础 APK）..."
     -I "$AJAR" \
     --manifest AndroidManifest.xml \
     --java gen \
+    -A assets \
     --min-sdk-version 23 \
     --target-sdk-version 23 \
     -o build/base.apk \

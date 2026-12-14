@@ -21,6 +21,8 @@ final class Diag {
     static volatile String src = "";     // 当前线路 host / 协议
     static volatile long bytes = 0;      // 已推给播放器的字节数
     static volatile int segs = 0;        // 已推送分片数
+    /** V10.27：调试总开关。关闭后诊断行不再上屏，logcat 仍保留以便排障。 */
+    static volatile boolean uiEnabled = true;
 
     static void log(String s) {
         Log.i("CCTV", s);
@@ -66,10 +68,17 @@ final class Diag {
         segs = 0;
     }
 
-    /** HUD 上显示的一行：有错报错，没错报进度 */
+    /** HUD 上显示的一行：有错报错，没错报进度；调试关闭时完全不显示。 */
     static String line() {
+        if (!uiEnabled) return "";
         if (err != null && err.length() > 0) return "✗ " + err;
         if (where != null && where.length() > 0) return where;
         return "";
+    }
+
+    /** 失败遮罩的错误文本：调试关闭时只保留简要回显。 */
+    static String errorText() {
+        if (err == null || err.length() == 0) return "";
+        return uiEnabled ? err : "取流失败，请换台或重新连接";
     }
 }

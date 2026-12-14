@@ -7,6 +7,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -243,6 +244,84 @@ public final class LiveProxy {
         }
     }
 
+    /** 自定义播放列表：不走 BK/H5E 取票，直接把第三方 m3u8 的 TS 推给本地播放器。 */
+    private void streamDirect(OutputStream out, StreamTask task, String channel,
+                              String srcUrl, String headerSpec) throws Exception {
+        Map<String, String> h = new HashMap<String, String>();
+        h.put("User-Agent", Sources.globalUa());
+        if (headerSpec != null && headerSpec.length() > 0) {
+            for (String part : headerSpec.split("\\|")) {
+                int i = part.indexOf(':');
+                if (i > 0) h.put(part.substring(0, i).trim(), part.substring(i + 1).trim());
+            }
+        }
+        String playUrl = Sources.applyRawProxy(srcUrl);
+        String last = null;
+        long nextPull = 0L;
+        Diag.step("自定义线路 " + Cctv.hostOfUrl(playUrl));
+        PlayInfo.set("自定义源", "直播", true);
+        while (running && !task.isCancelled()) {
+            try {
+                long now = System.currentTimeMillis();
+                if (now >= nextPull) {
+                    nextPull = now + 4000L;
+                    // 直连 TS（部分列表给的是 .ts 而非 m3u8）
+                    String lower = playUrl.toLowerCase();
+                    int qm = lower.indexOf('?');
+                    String pathOnly = qm > 0 ? lower.substring(0, qm) : lower;
+                    if (pathOnly.endsWith(".ts")) {
+                        byte[] raw = Cctv.httpGetBytes(playUrl, h, 12000);
+                        if (raw != null && raw.length > 0) {
+                            out.write(raw); out.flush();
+                            Diag.bytes += raw.length; Diag.segs++;
+                            Diag.clearTransientErr();
+                        }
+                        Thread.sleep(1000L);
+                        continue;
+                    }
+                    String body = Cctv.httpGet(playUrl, h, 12000);
+                    if (body == null || body.indexOf("#EXTM3U") < 0) throw new Exception("不是有效的 m3u8");
+                    if (body.indexOf("#EXT-X-STREAM-INF") >= 0) {
+                        String[] lines = body.split("\\r?\\n");
+                        for (int i = 0; i < lines.length - 1; i++) {
+                            if (lines[i].startsWith("#EXT-X-STREAM-INF")) {
+                                String v = lines[i + 1].trim();
+                                if (v.length() > 0 && !v.startsWith("#")) {
+                                    playUrl = Cctv.absolutize(playUrl, v);
+                                    break;
+                                }
+                            }
+                        }
+                        continue; // 重新拉变体列表
+                    }
+                    List<String> segs = new ArrayList<String>();
+                    String[] lines = body.split("\\r?\\n");
+                    for (String line : lines) {
+                        String s = line.trim();
+                        if (s.length() > 0 && !s.startsWith("#")) segs.add(Cctv.absolutize(playUrl, s));
+                    }
+                    for (String seg : segs) {
+                        if (task.isCancelled()) return;
+                        if (seg.equals(last)) continue;
+                        byte[] data = Cctv.httpGetBytes(seg, h, 12000);
+                        if (data == null || data.length == 0) continue;
+                        out.write(data);
+                        out.flush();
+                        Diag.bytes += data.length;
+                        Diag.segs++;
+                        Diag.clearTransientErr();
+                        last = seg;
+                    }
+                }
+                Thread.sleep(500L);
+            } catch (Exception e) {
+                if (task.isCancelled()) return;
+                Diag.failTransient("自定义源取流", e);
+                Thread.sleep(1200L);
+            }
+        }
+    }
+
     private void streamLive(OutputStream out, String channel, String brPref) throws Exception {
         StringBuilder head = new StringBuilder();
         // 直播流没有 Content-Length，用 HTTP/1.0 + close 明确告诉播放器"读到连接关闭为止"。
@@ -260,6 +339,13 @@ public final class LiveProxy {
         activeStream = task;
         PlayInfo.set("线路获取中…", "", false); // V10.17：换台瞬间即给占位，避免残留上一频道线路
         bkRecoverNote = ""; // 新频道/重连：清掉上一频道的回切退出提示
+
+        // V10.27：用户播放列表里的频道直接用第三方 m3u8，BK/H5E 不参与。
+        String directUrl = PlaylistRepo.urlOf(channel);
+        if (PlaylistRepo.custom(channel) && directUrl != null && directUrl.length() > 0) {
+            streamDirect(out, task, channel, directUrl, PlaylistRepo.headersOf(channel));
+            return;
+        }
 
         String pidHint = null;
         long lastSeq = -1L;    // 已发送的最后一个分片序号，严格递增
