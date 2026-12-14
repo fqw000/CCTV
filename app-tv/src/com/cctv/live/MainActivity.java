@@ -873,13 +873,13 @@ public class MainActivity extends Activity {
         boolean on = !Prefs.adaptiveFrame();
         Prefs.adaptiveFrame(on);
         float rate = 0f;
-        try { rate = getDisplay().getRefreshRate(); } catch (Throwable ignore) {}
+        try { rate = getWindowManager().getDefaultDisplay().getRefreshRate(); } catch (Throwable ignore) {}
         boolean applied = false;
         if (on && android.os.Build.VERSION.SDK_INT >= 30 && rate > 0f) {
             try {
-                java.lang.reflect.Method m = getDisplay().getClass()
+                java.lang.reflect.Method m = getWindowManager().getDefaultDisplay().getClass()
                         .getMethod("setFrameRate", float.class, int.class);
-                m.invoke(getDisplay(), rate, 0);
+                m.invoke(getWindowManager().getDefaultDisplay(), rate, 0);
                 applied = true;
             } catch (Throwable ignore) {}
         }
