@@ -146,16 +146,77 @@ final class XmlTv {
         d.aliases.put(norm(name), canonical);
     }
 
+    /**
+     * V10.36：两级频道匹配（抄 UHF 的 tvg-id 精确 + 名称包含兜底）。
+     *
+     * 第一级：tvg-id / 别名精确匹配（norm 后查 aliases），覆盖官方源与规范 m3u。
+     * 第二级：台名去括号、去清晰度、去非字母数字并转小写后做包含匹配，
+     *        覆盖 "CCTV-1 综合高清" ↔ "CCTV1"、"湖南卫视(1080P)" ↔ "湖南卫视" 这类源。
+     *        aliases 可能很大，只在第一级全未命中时才走第二级，且取最长命中项，
+     *        避免短别名（如 "cctv"）误伤其它频道。
+     */
     static List<EpgRepo.Program> programsFor(Data d, String... names) {
-        if (d == null) return null;
+        if (d == null || names == null) return null;
+        // 第一级：精确
+        for (int pass = 0; pass < 2; pass++) {
+            for (String n : names) {
+                if (n == null || n.length() == 0) continue;
+                String key = pass == 0 ? norm(n) : matchKey(n);
+                if (key.length() == 0) continue;
+                String canon = d.aliases.get(key);
+                if (canon == null) canon = key;
+                List<EpgRepo.Program> l = d.programs.get(canon);
+                if (l != null && !l.isEmpty()) return l;
+            }
+        }
+        // 第二级：包含（取最长命中的别名，最具体者优先）
         for (String n : names) {
             if (n == null || n.length() == 0) continue;
-            String canon = d.aliases.get(norm(n));
-            if (canon == null) canon = norm(n);
+            String key = matchKey(n);
+            if (key.length() < 3) continue;
+            String best = null;
+            for (Map.Entry<String, String> e : d.aliases.entrySet()) {
+                String alias = e.getKey();
+                if (alias == null || alias.length() < 3) continue;
+                boolean hit = containsChannel(alias, key)
+                        || (alias.length() >= 4 && containsChannel(key, alias));
+                if (!hit) continue;
+                if (best == null || alias.length() > best.length()) best = alias;
+            }
+            if (best == null) continue;
+            String canon = d.aliases.get(best);
+            if (canon == null) canon = best;
             List<EpgRepo.Program> l = d.programs.get(canon);
             if (l != null && !l.isEmpty()) return l;
         }
         return null;
+    }
+
+    /** 包含匹配时排除数字续接：cctv1 不得命中 cctv10 / cctv100。
+     *  alias/key 均为 norm 后的纯字母数字串，命中位置之后若紧跟数字视为不同频道。 */
+    private static boolean containsChannel(String text, String part) {
+        if (part.length() == 0 || text.length() < part.length()) return false;
+        int i = text.indexOf(part);
+        while (i >= 0) {
+            int end = i + part.length();
+            if (end == text.length() || !Character.isDigit(text.charAt(end))) return true;
+            i = text.indexOf(part, end);
+        }
+        return false;
+    }
+
+    /** 台名归一化：去括号内容、去清晰度标记，再按 norm 去符号转小写。 */
+    static String matchKey(String s) {
+        if (s == null) return "";
+        String v = s;
+        v = v.replaceAll("\\([^)]*\\)", " ")
+             .replaceAll("\\[[^]]*\\]", " ")
+             .replaceAll("（[^）]*）", " ")
+             .replaceAll("【[^】]*】", " ")
+             .replaceAll("［[^］]*］", " ");
+        v = v.replaceAll("(?i)\\b(4k|8k|uhd|fhd|1080p|720p|576p|480p|360p|hd|sd)\\b", " ");
+        v = v.replaceAll("高清|超清|蓝光|标清", " ");
+        return norm(v);
     }
 
     static String norm(String s) {

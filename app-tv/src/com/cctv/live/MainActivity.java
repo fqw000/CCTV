@@ -1126,11 +1126,17 @@ public class MainActivity extends Activity {
     }
 
     /** 设置页切换播放列表后立即生效。 */
-    void applyPlaylistChange() {
+    void applyPlaylistChange() { applyPlaylistChange(false); }
+
+    /** V10.35：silent=true 时不弹"播放列表已生效"提示，供清除缓存等场景避免覆盖自身提示。 */
+    void applyPlaylistChange(final boolean silent) {
         final String wantedKey = currentKey();
         PlaylistRepo.reload(new PlaylistRepo.Cb() {
             public void onDone(boolean custom, int count, String error) {
-                if (error != null) { toast("播放列表加载失败：" + error); return; }
+                if (error != null) {
+                    if (!silent) toast("播放列表加载失败：" + error);
+                    return;
+                }
                 // V10.28：新列表若不含原来的频道，回退到列表首个频道，避免定位到错误的 index 0。
                 int idx = Channels.indexOf(wantedKey);
                 boolean present = idx >= 0 && idx < Channels.ALL.size()
@@ -1145,7 +1151,10 @@ public class MainActivity extends Activity {
                 if (home != null) home.invalidate();
                 if (settings != null) settings.invalidate();
                 playErr = 0; Diag.reset(); reconnect();
-                toast("播放列表已生效 · " + count + " 路");
+                // V10.35：区分内置/第三方文案，与启动回调口径一致（问题2：原来两者都提示"已生效 N 路"）。
+                if (!silent) {
+                    toast(custom ? "播放列表已生效 · " + count + " 路" : "已使用内置官方频道");
+                }
             }
         });
     }
@@ -1156,9 +1165,10 @@ public class MainActivity extends Activity {
         PlaylistRepo.clearCache();
         LogoRepo.clearCache();
         Http.clearDns();
-        toast("缓存已清除，正在重新加载");
-        applyPlaylistChange();
+        // V10.35：reload 走静默模式，避免其回调的"播放列表已生效"覆盖"缓存已清除"提示。
+        applyPlaylistChange(true);
         refreshEpg();
+        toast("缓存已清除，正在重新加载");
     }
 
     void refreshEpg() {

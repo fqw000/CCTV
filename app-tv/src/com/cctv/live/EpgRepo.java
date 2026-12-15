@@ -21,11 +21,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 央视节目单（EPG）。
+ * 节目单（EPG）调度与缓存层。
  *
- * 接口：https://api.cntv.cn/epg/getEpgInfoByChannelNew?c=<ch>&serviceId=tvcctv&d=yyyyMMdd&t=json
- * 返回 data.<ch>.list[]，含 title / startTime / endTime（Unix 秒）。
- * 无认证，按天缓存到 SharedPreferences，跨进程重启免重复请求。
+ * V10.36：拉取逻辑按源抽到 {@link EpgSource} 实现（央视 JSON / XMLTV）；
+ * 本类只负责选源、并发调度、内存与 SharedPreferences 缓存、主线程回调。
+ * 新增 EPG 源时只需实现 EpgSource 并在 source() 注册，不再改本类。
  */
 final class EpgRepo {
     private EpgRepo() {}
@@ -40,7 +40,8 @@ final class EpgRepo {
 
     interface Cb { void onLoaded(String channel); }
 
-    private static final String API = "https://api.cntv.cn/epg/getEpgInfoByChannelNew";
+    private static final EpgSource CNTV = new CntvEpgSource();
+    private static final EpgSource XMLTV = new XmltvEpgSource();
     private static final ExecutorService POOL = Executors.newFixedThreadPool(3);
     private static final Handler UI = new Handler(Looper.getMainLooper());
 
@@ -117,8 +118,7 @@ final class EpgRepo {
     static void probe(final ProbeCb cb) {
         POOL.execute(new Runnable() {
             public void run() {
-                List<Program> got = fetch("cctv1", dayKey());
-                final boolean ok = got != null && !got.isEmpty();
+                final boolean ok = source().available(dayKey(), sourceTag());
                 UI.post(new Runnable() {
                     public void run() { if (cb != null) cb.onResult(ok); }
                 });
@@ -169,83 +169,20 @@ final class EpgRepo {
     /** 预热：进频道页时把可见频道拉一遍。 */
     static void prefetch(String ch) { get(ch, null); }
 
-    /* ==================== 网络 ==================== */
+    /* ==================== 选源 / 调度 ==================== */
 
-    private static List<Program> fetch(String ch, String d) {
-        if (Sources.isXmltv(Sources.currentEpg())) return fetchXmltv(ch, d);
-        try {
-            String url = API + "?c=" + ch + "&serviceId=tvcctv&d=" + d + "&t=json";
-            Map<String, String> h = new HashMap<String, String>();
-            h.put("User-Agent", Sources.globalUa());
-            h.put("Referer", "https://tv.cctv.com/");
-            String body = Cctv.httpGet(url, h, 15000);
-            if (body == null || body.length() == 0) return null;
-            JSONObject root = new JSONObject(body);
-            JSONObject data = root.optJSONObject("data");
-            if (data == null) return null;
-            JSONObject node = data.optJSONObject(ch);
-            if (node == null) return null;
-            JSONArray arr = node.optJSONArray("list");
-            if (arr == null) return null;
-
-            List<Program> out = new ArrayList<Program>(arr.length());
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.optJSONObject(i);
-                if (o == null) continue;
-                long s = o.optLong("startTime", 0);
-                long e = o.optLong("endTime", 0);
-                String t = o.optString("title", "").trim();
-                if (s <= 0 || e <= s) continue;
-                out.add(new Program(s, e, t.length() == 0 ? "节目" : t));
-            }
-            if (out.isEmpty()) return null;
-            save(ch, d, sourceTag(), out);
-            return out;
-        } catch (Throwable t) {
-            // 只记日志，不覆盖播放链路的错误提示（EPG 挂了不影响看直播）
-            Diag.log("EPG " + ch + " 拉取失败: " + t.getClass().getSimpleName()
-                    + (t.getMessage() == null ? "" : " " + t.getMessage()));
-            return null;
-        }
+    /** 单一选源点：央视 JSON 与 XMLTV 由各自 EpgSource 实现，本类不再分支解析。 */
+    private static EpgSource source() {
+        return Sources.isXmltv(Sources.currentEpg()) ? XMLTV : CNTV;
     }
 
-    /** XMLTV 源：整份 e.xml 只拉一次/天，再按 tvg-id / tvg-name / 显示名匹配频道。 */
-    private static List<Program> fetchXmltv(String ch, String d) {
-        Sources.EpgSource src = Sources.currentEpg();
-        String url = Sources.applyRawProxy(src.url);
-        XmlTv.Data data = XmlTv.get(url, d);
-        if (data == null) {
-            if (!XmlTv.beginLoad()) return null;
-            try {
-                Map<String, String> h = new HashMap<String, String>();
-                h.put("User-Agent", Sources.globalUa());
-                // V10.33：按字节流读取，gzip 魔数(1f 8b)判断，流式解压解析，低内存。
-                byte[] raw = Cctv.httpGetBytes(url, h, 25000);
-                if (raw == null || raw.length < 100) throw new Exception("XMLTV 为空");
-                boolean gz = raw.length >= 2 && (raw[0] & 0xFF) == 0x1F && (raw[1] & 0xFF) == 0x8B;
-                data = XmlTv.parse(new java.io.ByteArrayInputStream(raw), gz);
-                XmlTv.set(url, d, data);
-                Diag.log("XMLTV " + (gz ? "gzip " : "") + raw.length + "B → "
-                        + data.programs.size() + " 频道");
-            } catch (Throwable t) {
-                XmlTv.abortLoad();
-                Diag.log("EPG XMLTV 解析失败: " + t.getClass().getSimpleName()
-                        + (t.getMessage() == null ? "" : " " + t.getMessage()));
-                return null;
-            }
-        }
-        Channels.Ch c = Channels.byKey(ch);
-        String epgId = c == null ? ch : (c.epgId.length() > 0 ? c.epgId : ch);
-        List<Program> out = XmlTv.programsFor(data, epgId,
-                c == null ? "" : c.name, c == null ? "" : c.tag);
-        if (out == null || out.isEmpty()) return null;
-        save(ch, d, sourceTag(), out);
-        return out;
+    private static List<Program> fetch(String ch, String d) {
+        return source().fetch(ch, d, sourceTag());
     }
 
     /* ==================== 本地缓存 ==================== */
 
-    private static void save(String ch, String d, String tag, List<Program> list) {
+    static void save(String ch, String d, String tag, List<Program> list) {
         if (sp == null) return;
         try {
             JSONArray a = new JSONArray();

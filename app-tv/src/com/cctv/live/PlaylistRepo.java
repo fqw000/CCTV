@@ -48,8 +48,13 @@ final class PlaylistRepo {
     }
 
     static boolean isBuiltin(Sources.Playlist p) {
-        return p == null || p.builtin || p.url == null || p.url.length() == 0
-                || p.url.startsWith("builtin:");
+        if (p == null || p.url == null || p.url.length() == 0) return true;
+        // V10.35：判定只看 URL，不看 p.builtin 标记。
+        // Sources 里 IPTVFlow 虽标记 builtin=true（语义=系统预置不可删除），
+        // 但它带真实 m3u URL，必须走第三方解析叠加频道；原实现因 p.builtin=true
+        // 误判为内置，reload 走 resetBuiltin() 只剩 52 路，第三方列表从未真正生效。
+        if (p.url.startsWith("builtin:")) return true;
+        return false;
     }
 
     /** 切列表或启动时调用；异步拉取，回调回主线程由调用方处理。 */

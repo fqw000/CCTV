@@ -237,9 +237,10 @@ final class GuideScreen extends Screen {
         Ui.rr(c, x, ly, x + lw, ly + lh, Ui.dpf(6), pLogo);
         Ui.textCenter(c, String.valueOf(ch.no), x + lw / 2f, ly + lh / 2f, tNum);
 
-        // V10.28：左列始终显示频道名称（无 EPG 的频道也要能看到是谁），
-        // tag 为空时回退到 name；分类作为副行。节目信息区仍由 drawRowPrograms 留空。
-        String title = (ch.tag != null && ch.tag.length() > 0) ? ch.tag : ch.name;
+        // V10.35：左列显示完整频道名 ch.name，与直播频道页（ChannelScreen）一致。
+        // 原实现优先用 ch.tag（短标签，如「湖南」），导致卫星频道名不完整（应为「湖南卫视」）。
+        // tag 仅作 fallback（name 为空时）。分类作为副行。
+        String title = (ch.name != null && ch.name.length() > 0) ? ch.name : ch.tag;
         float textX = x + lw + Ui.dpf(8);
         float textW = chW() - lw - Ui.dpf(12);
         Ui.textLeft(c, Ui.cut(title, tTag, textW), textX, y + rh / 2f - Ui.dpf(4), tTag);
