@@ -40,6 +40,9 @@ final class EpgRepo {
 
     interface Cb { void onLoaded(String channel); }
 
+    /** V10.44：更新节目单回调（ok=false 时原有数据保持不变）。 */
+    interface RefreshCb { void onDone(boolean ok, String message); }
+
     private static final EpgSource CNTV = new CntvEpgSource();
     private static final EpgSource XMLTV = new XmltvEpgSource();
     private static final ExecutorService POOL = Executors.newFixedThreadPool(3);
@@ -134,11 +137,117 @@ final class EpgRepo {
 
     /** 当前 EPG 来源标识，作为本地缓存 key 的一部分；切源后旧缓存不会串用。 */
     private static String sourceTag() {
-        Sources.EpgSource s = Sources.currentEpg();
+        return tagOf(Sources.currentEpg());
+    }
+
+    private static String tagOf(Sources.EpgSource s) {
         if (s == null || s.url == null) return "cntv";
         if (s.url.equals(Sources.EPG_CCTV)) return "cntv";
         if (s.url.equals(Sources.EPG_XMLTV)) return "xmltv";
         return "x" + Integer.toHexString(Math.abs(s.url.hashCode()));
+    }
+
+    /* ==================== V10.44：校验后覆盖（杜绝负更新） ==================== */
+
+    /** 只更新当前生效的 EPG 源：先完整下载解析，有效才覆盖本地缓存与内存缓存。 */
+    static void refreshCurrent(final RefreshCb cb) {
+        final Sources.EpgSource src = Sources.currentEpg();
+        final String d = dayKey();
+        POOL.execute(new Runnable() {
+            public void run() {
+                Object[] r = refreshOne(src, d, true);
+                final boolean ok = (Boolean) r[0];
+                final String msg = (String) r[1];
+                UI.post(new Runnable() {
+                    public void run() { if (cb != null) cb.onDone(ok, msg); }
+                });
+            }
+        });
+    }
+
+    /** 更新所有已配置的 EPG 源：逐个下载校验，成功才覆盖该源自己的缓存，失败保留旧数据。 */
+    static void refreshAll(final RefreshCb cb) {
+        final List<Sources.EpgSource> list = Sources.epgSources();
+        final String d = dayKey();
+        final int cur = Sources.epgSel();
+        POOL.execute(new Runnable() {
+            public void run() {
+                int okN = 0, failN = 0;
+                for (int i = 0; i < list.size(); i++) {
+                    Object[] r = refreshOne(list.get(i), d, i == cur);
+                    if ((Boolean) r[0]) okN++; else failN++;
+                }
+                final int fOk = okN, fFail = failN;
+                final String msg = fOk == 0
+                        ? "全部 " + fFail + " 个 EPG 源更新失败（已保留原数据）"
+                        : "已更新 " + fOk + " 个 EPG 源"
+                                + (fFail > 0 ? "，失败 " + fFail + " 个（已保留原数据）" : "");
+                UI.post(new Runnable() {
+                    public void run() { if (cb != null) cb.onDone(fOk > 0, msg); }
+                });
+            }
+        });
+    }
+
+    /**
+     * 刷新单个 EPG 源。返回 {Boolean ok, String message}。
+     * 只有下载并解析出有效节目单后才写入缓存；失败时不动任何已有缓存。
+     */
+    private static Object[] refreshOne(final Sources.EpgSource src, final String d, final boolean current) {
+        final String tag = tagOf(src);
+        try {
+            if (Sources.isXmltv(src)) {
+                final XmlTv.Data data = XmltvEpgSource.download(src);
+                if (data == null || data.programs.isEmpty()) {
+                    return new Object[]{Boolean.FALSE, "节目单为空"};
+                }
+                final List<String> keys = new ArrayList<String>();
+                final List<List<Program>> vals = new ArrayList<List<Program>>();
+                for (int i = 0; i < Channels.ALL.size(); i++) {
+                    Channels.Ch c = Channels.ALL.get(i);
+                    String epgId = c.epgId.length() > 0 ? c.epgId : c.key;
+                    List<Program> out = XmlTv.programsFor(data, epgId, c.name, c.tag);
+                    if (out == null || out.isEmpty()) continue;
+                    save(c.key, d, tag, out);
+                    keys.add(c.key);
+                    vals.add(out);
+                }
+                if (keys.isEmpty()) return new Object[]{Boolean.FALSE, "未匹配到任何频道"};
+                if (current) {
+                    final String url = Sources.applyRawProxy(src.url);
+                    UI.post(new Runnable() {
+                        public void run() {
+                            XmlTv.set(url, d, data);
+                            for (int i = 0; i < keys.size(); i++) CACHE.put(keys.get(i), vals.get(i));
+                        }
+                    });
+                }
+                return new Object[]{Boolean.TRUE, keys.size() + " 路"};
+            } else {
+                final List<String> keys = new ArrayList<String>();
+                final List<List<Program>> vals = new ArrayList<List<Program>>();
+                CntvEpgSource s = new CntvEpgSource();
+                for (int i = 0; i < Channels.ALL.size(); i++) {
+                    Channels.Ch c = Channels.ALL.get(i);
+                    List<Program> got = s.fetch(c.key, d, tag);
+                    if (got == null || got.isEmpty()) continue;
+                    keys.add(c.key);
+                    vals.add(got);
+                }
+                if (keys.isEmpty()) return new Object[]{Boolean.FALSE, "全部频道拉取失败"};
+                if (current) {
+                    UI.post(new Runnable() {
+                        public void run() {
+                            for (int i = 0; i < keys.size(); i++) CACHE.put(keys.get(i), vals.get(i));
+                        }
+                    });
+                }
+                return new Object[]{Boolean.TRUE, keys.size() + " 路"};
+            }
+        } catch (Throwable t) {
+            return new Object[]{Boolean.FALSE, t.getClass().getSimpleName()
+                    + (t.getMessage() == null ? "" : ": " + t.getMessage())};
+        }
     }
 
     /** 当前正在播出的节目（无 EPG 返回 null）。 */

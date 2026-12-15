@@ -1,14 +1,36 @@
-# CCTV 直播 · TV 版（V10.25 · UHF 风格重构）
+# CCTV 直播 · TV 版（V10.44 · UHF 风格重构）
 
 把 CCTV 直播封装成一个**小而美**的电视端 APK：单 Activity、纯 `Canvas` 自绘、零 AndroidX，
 UI 与遥控操作按 [UHF](https://getuhf.com)（tvOS 流媒体客户端）的语言重做，
-运行在 mitv4a / Android 6.0.1（API 23）上。V10.13 起内置 IjkPlayer 软解内核兜底。
+运行在 mitv4a / Android 6.0.1（API 23）上。V10.13 起内置 IjkPlayer 内核，
+V10.38 起升级为「官方频道可选系统/IJK 内核，第三方频道 LibVLC 直连」。
 
 ```
-minSdkVersion = 23   targetSdkVersion = 23   versionCode 35 / V10.25   52 路频道（央视 26 + 卫视 26）   5 个页面
+minSdkVersion = 23   targetSdkVersion = 23   versionCode 54 / V10.44   5 个页面
 ```
 
-> ### ✅ 当前状态：V10.25 播放链路已打通（真机验证）
+> ### ✅ 当前状态：V10.44（真机迭代基线）
+>
+> - **播放链路分流**：内置官方频道走本地代理（BK 优先 / H5E 兜底），解码内核可在
+>   「系统 VideoView / IJK FFmpeg」之间切换；第三方播放列表频道固定由系统 VideoView
+>   （本机底层 LibVLC）直连 m3u8/ts，注入列表 UA/Referer/Header，直连失败自动切线路或回退代理。
+> - **IJK 无声根因已修**：`analyzeduration=1 / probesize=65536` 探测不足导致音频轨建不起来，
+>   统一改为 `300000 / 500000`；4:3 画面用 `gravity=CENTER` 居中。
+> - **播放列表**：单选生效、纯替换；同台多线路聚合、`catchup-source` 回看、列表自带 EPG 自动绑定；
+>   支持应用内文件浏览器导入本地 m3u/m3u8/txt（校验后复制到私有目录）。
+> - **分组与频道管理**：覆盖层实现改名/合并/排序/隐藏，隐藏分组从「全部」/指南/搜索一并移除并重编号；
+>   支持一键恢复默认。
+> - **更新语义**：更新当前/所有节目单、更新当前/所有播放列表，全部「下载解析有效后才覆盖」，
+>   失败保留原数据。
+> - **交互**：首页 5 按钮 + 搜索、频道页分组按确定进入移动排序、指南频道循环滚动、
+>   全局软键盘避让与输入框左右焦点流、设置页分组与「仅二级菜单显示 >」。
+>
+> 完整变更对比见 [`docs/V10.44-VS-V10.36.md`](docs/V10.44-VS-V10.36.md)，
+> 逐轮修复记录见 `docs/V10.42-UHF2.md`、`V10.43-FIX.md`、`V10.44-FIX.md`。
+>
+> 下方 V10.25 状态与历史排错章节保留为背景资料（播放链路与界面在 V10.36 之后已有较大演进）。
+
+> ### 历史状态：V10.25 播放链路已打通（真机验证）
 >
 > 冷启动首帧约 **3.8s**，连续 7 次换台 **BK 第 1 次取票成功、1920×1080 首帧上屏**，
 > 无一次降级 H5E。关键改动是接入**官方调度池 `s.yangshipin.cn`**：
@@ -422,43 +444,49 @@ BK 能拿到的频道优先走 BK；403 的频道才落到 VDN。
 
 ## 七、代码结构
 
-**19 个 Java 文件 / 5471 行**，零第三方依赖、零 AndroidX、零 NDK、零图片。
+**36 个 Java 文件 / 12928 行**，零第三方依赖、零 AndroidX、零 NDK、零图片
+（下列为 V10.44 的规模，早期章节里的行数标注属于历史版本）。
 
 ```
-cctv-live-apk/
-├── AndroidManifest.xml        # versionCode 19 / versionName 10.9 / minSdk=targetSdk=23
+app-tv/
+├── AndroidManifest.xml        # versionCode 54 / versionName 10.44 / minSdk=targetSdk=23
 ├── build.sh                   # aapt2 → javac → d8 → zipalign → apksigner 一条龙
 ├── cctv.jks                   # 签名密钥（storepass / keypass: cctv2026）
 ├── cctv-live.apk              # 已签名产物
-├── docs/                      # 交接手册 / 排错史 / 接口速查 / 真机日志
+├── docs/                      # 交接手册 / 排错史 / 接口速查 / 各版本变更说明
 ├── tools/ysp_probe.py         # PC 端诊断台（不装 APK 就能复现整条链路）
 ├── src/com/cctv/live/
-│   ├── MainActivity.java  610 # 单 Activity 路由：五屏切换、VideoView 生命周期、遥控键分发
-│   ├── LiveProxy.java     910 # ★本地 HTTP 代理：取流→playlist→TS 分片→连续流喂播放器
-│   ├── H5e.java           618 # H5E 解密内核（降级用；结构全通、stride 已换 m=3 闭式 + type1 恒 224 → 见 H5E-STATUS.md）
-│   ├── Http.java          470 # ★自写 HTTP/1.1：DNS/IP 池/逐 IP 重试/TLS/302/chunked
-│   ├── BkChannel.java     461 # ★取票：TEA 构造 cKey → bkliveinfo → playurl 列表（含 52 路参数表）
-│   ├── GuideScreen.java   331 # EPG 网格（时间窗平移、当前时刻线）
-│   ├── ChannelScreen.java 298 # 频道网格（5 列 + 分类胶囊 + 预览防抖）
-│   ├── SettingsScreen.java240 # 设置（分组行 + 开关胶囊）
-│   ├── EpgRepo.java       239 # 节目单拉取、内存缓存、落盘、失败重试
-│   ├── Cctv.java          227 # VDN 官网线路（auth-key 签名）+ HTTP 封装
-│   ├── HomeScreen.java    175 # 首页（全屏直播背景 + 大标题）
-│   ├── Ui.java            170 # 设计系统：色板、dp/sp、圆角、文字裁剪
-│   ├── PlayerOverlay.java 158 # 播放器 HUD（LIVE 胶囊、进度、提示）
-│   ├── Channels.java      156 # 频道表（52 路，UI 层）+ 分类过滤 + 节目类型配色
-│   ├── Nav.java           125 # 左侧浮层侧边栏 + 白色焦点胶囊
-│   ├── Icons.java          87 # 矢量图标（Path 直绘，无图片）
-│   ├── Diag.java           58 # 诊断：logcat(CCTV) + System.out + 屏幕可见的最后一条错误
-│   ├── Prefs.java          58 # 偏好：清晰度、预览、上次频道、收藏
-│   └── Screen.java         33 # 页面基类：onKeyDown 桥接到 handleKey()
+│   ├── MainActivity.java    1879 # 五屏路由、播放分流与回退、输入法避让、更新流程、本地导入
+│   ├── SettingsScreen.java  1462 # 设置分组、分组/频道管理、EPG/列表管理、文件浏览器、UA 页
+│   ├── LiveProxy.java       1198 # ★本地 HTTP 代理：官方取流→分片→TS 连续流（含 H5E 解密）
+│   ├── Http.java             830 # ★自写 HTTP/1.1：DNS/IP 池/TLS/302/chunked/HTTPDNS
+│   ├── PlaylistRepo.java     628 # ★播放列表解析、多线路/catchup/自带 EPG、覆盖式更新、缓存
+│   ├── H5e.java              618 # H5E 解密内核（降级线路用）
+│   ├── ChannelScreen.java    578 # 频道网格 + 搜索/分组胶囊 + 分组移动排序
+│   ├── InputScreen.java      507 # 通用输入面板（软键盘避让、左右焦点流）
+│   ├── BkChannel.java        463 # ★取票：cKey 签名 → bkliveinfo → playurl 列表
+│   ├── Icons.java            404 # 矢量图标（Path 直绘，含 SEARCH）
+│   ├── GuideScreen.java      379 # EPG 网格（频道循环滚动、回看入口）
+│   ├── EpgRepo.java          354 # EPG 调度/缓存 + 校验后覆盖更新
+│   ├── ChannelEdit.java      312 # 分组/频道覆盖层（改名/合并/排序/隐藏/恢复默认）
+│   ├── SoftPlayer.java       266 # IJK FFmpeg 内核封装（探测量/直连选项/Header）
+│   ├── XmlTv.java            263 # XMLTV 解析与 matchKey 归一化匹配
+│   ├── Channels.java         225 # 频道表模型（多线路/catchup）+ 分组
+│   ├── Sources.java          202 # 播放列表/EPG 源配置、默认 UA、自带 EPG 绑定
+│   ├── Prefs.java            198 # 偏好：内核、清晰度、首页焦点、覆盖层存取
+│   ├── HomeScreen.java       181 # 首页（搜索/直播/频道/指南/设置 5 按钮）
+│   ├── ControlHud.java       170 # 播放控件 HUD（线路/内核真实状态）
+│   ├── Catchup.java           54 # catchup-source 模板展开
+│   ├── Diag.java              94 # 诊断输出 + 断流信号过滤
+│   └── …（其余为 HttpDns / Cctv / LogoRepo / EpgSheet / ListSheet / Nav / Ui / Screen 等）
 └── res/                       # 4 张 launcher + 1 张 TV banner + 主题/字符串
 ```
 
-★ 标记的三个文件是**播放链路的核心**，改动的 90% 集中在这里。
-每个文件的详细职责与关键函数索引见 `docs/HANDOVER.md` 第 5 节。
+★ 标记的四个文件是**播放链路的核心**，其余改动多集中在设置、频道页与交互层。
+每个文件的详细职责与关键函数索引见 `docs/HANDOVER.md` 第 5 节；
+V10.36 → V10.44 的完整变更说明见 [`docs/V10.44-VS-V10.36.md`](docs/V10.44-VS-V10.36.md)。
 
-页面之间没有 `Fragment`、没有返回栈对象，`MainActivity` 只维护一个 `cur` 枚举 + 四个 `Screen` 实例（复用，不重建）。
+页面之间没有 `Fragment`、没有返回栈对象，`MainActivity` 只维护一个 `screen` 状态 + 各 `Screen` 实例（复用，不重建）。
 
 ---
 
@@ -648,6 +676,21 @@ Android 6.0.1（API 23）x86 模拟器逐屏验证通过——首页 / 频道页
 > **排错主线一句话**：403 被推翻过三次 —— 「丢参数」(V10.2) → 「频道封禁」(V10.3→V10.5 推翻)
 > → 「节点抖动」(V10.5) → 「IP 池」(V10.9) → **「协议族」(V10.10)**。
 > 每一层都是真的，只是都只覆盖了一部分场景。这也是为什么每次都"机房测着好、真机就挂"。
+
+### V10.27–V10.44 版本演进（UHF 化之后）
+
+| 版本 | 主题 | 关键改动 |
+|---|---|---|
+| V10.27 | UHF 风格 UI 重构 | 五屏自绘、焦点状态机、EPG 网格、播放 HUD 重做 |
+| V10.29–V10.31 | 设置系统 | 分组卡片布局、面板统一几何、页内 UA 输入 |
+| V10.32–V10.36 | 回看/播放列表/EPG 主线 | XMLTV/央视 EPG 源抽象、两级频道匹配、自定义播放列表、回看 |
+| V10.37–V10.39 | 第三方分流起步 | 第三方不再叠加内置、IJK 升级为通用内核（当时方向后被 V10.40 修正）、断流误报过滤 |
+| V10.40–V10.41 | 内核分工定型 | 第三方固定系统 LibVLC 直连 m3u8（失败回退代理）、IJK 仅官方；探测参数根治 IJK 无声；4:3 居中；播放看门狗 |
+| V10.42 | 设置分组 + UHF 借鉴 | 设置页分组、第三方线路/catchup/自带 EPG/多线路聚合、搜索、覆盖层管理、本地导入 |
+| V10.43 | 交互收敛 | 砍掉多列表共存与长按菜单；分组隐藏真正生效；首页搜索；本地文件浏览器；恢复默认 |
+| V10.44 | 细节打磨 | 分组按确定进入移动排序、指南循环滚动、软键盘避让与输入焦点流、校验后覆盖更新、UA 页修复 |
+
+详见 [`docs/V10.44-VS-V10.36.md`](docs/V10.44-VS-V10.36.md)。
 
 
 ---

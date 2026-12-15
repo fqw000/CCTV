@@ -37,6 +37,16 @@ final class Diag {
     static void fail(String at, Throwable t) {
         String msg = t == null ? "未知错误" : (t.getClass().getSimpleName()
                 + (t.getMessage() == null ? "" : ": " + t.getMessage()));
+        // V10.39：换台/重连/直连失败时播放器会断开本地代理写流，抛 broken pipe /
+        // connection reset / socket closed。这是正常结束信号，不是取流故障；
+        // 若写进 err 会让"正在正常播放"的页面误报"信号中断"黑遮罩。
+        String low = msg.toLowerCase(java.util.Locale.ROOT);
+        if (low.contains("broken pipe") || low.contains("connection reset")
+                || low.contains("connection aborted") || low.contains("socket closed")
+                || low.contains("socket is closed")) {
+            log("· 播放端断开（" + msg + "），忽略");
+            return;
+        }
         err = at + " → " + msg;
         errTransient = false;
         log("✗ " + err);

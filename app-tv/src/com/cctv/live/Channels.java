@@ -22,9 +22,13 @@ final class Channels {
         final int color;
         /* V10.27 自定义播放列表字段 */
         final String logo;     // tvg-logo
-        final String stream;   // 直连 m3u8/ts
+        final String stream;   // 直连 m3u8/ts（主线路）
         final String epgId;    // tvg-id / tvg-name，用于 XMLTV 匹配
         final boolean custom;  // true = 来自用户播放列表，不走 BK/H5E
+        /* V10.42：catchup 回看 + 多线路聚合 */
+        final String catchup;     // catchup-source 模板（""=不支持回看）
+        final int catchupDays;    // catchup-days（0=未知）
+        final String[] urls;      // 全部线路地址（urls[0] = 主线路）
 
         Ch(int no, String key, String name, String tag, String cat, int color) {
             this(no, key, name, tag, cat, color, "", "", "", false);
@@ -32,12 +36,35 @@ final class Channels {
 
         Ch(int no, String key, String name, String tag, String cat, int color,
            String logo, String stream, String epgId, boolean custom) {
+            this(no, key, name, tag, cat, color, logo, stream, epgId, custom, "", 0, null);
+        }
+
+        Ch(int no, String key, String name, String tag, String cat, int color,
+           String logo, String stream, String epgId, boolean custom,
+           String catchup, int catchupDays, String[] urls) {
             this.no = no; this.key = key; this.name = name; this.tag = tag;
             this.cat = cat; this.color = color;
             this.logo = logo == null ? "" : logo;
             this.stream = stream == null ? "" : stream;
             this.epgId = epgId == null ? "" : epgId;
             this.custom = custom;
+            this.catchup = catchup == null ? "" : catchup;
+            this.catchupDays = catchupDays;
+            if (urls == null || urls.length == 0) {
+                this.urls = this.stream.length() == 0 ? new String[0] : new String[]{this.stream};
+            } else {
+                this.urls = urls;
+            }
+        }
+
+        /** 线路数量（至少 1 条有地址的线路）。 */
+        int lineCount() { return Math.max(1, urls.length); }
+
+        /** 第 i 条线路地址（越界回退主线路）。 */
+        String urlAt(int i) {
+            if (urls.length == 0) return stream;
+            if (i < 0 || i >= urls.length) return urls[0];
+            return urls[i];
         }
     }
 
@@ -54,6 +81,9 @@ final class Channels {
 
     /** 活动频道表（内置或用户播放列表）。 */
     static List<Ch> ALL = builtin();
+
+    /** V10.43：全部分组（按当前排序，含已隐藏分组），供分组管理页展示与恢复。 */
+    static List<String> ALL_GROUPS = new ArrayList<String>();
 
     private static List<Ch> builtin() {
         List<Ch> out = new ArrayList<Ch>();
@@ -120,16 +150,20 @@ final class Channels {
         return new String[]{CAT_FAV, CAT_ALL, CAT_CN, CAT_UHD, CAT_INTL, CAT_WS};
     }
 
-    /** 由 PlaylistRepo 调用，整体替换活动频道表与分组。 */
-    static void setActive(List<Ch> list, String[] cats) {
+    /** 由 PlaylistRepo 调用，整体替换活动频道表、分组条与全部分组（含隐藏）。 */
+    static void setActive(List<Ch> list, String[] cats, List<String> allGroups) {
         ALL = (list == null || list.isEmpty()) ? builtin() : new ArrayList<Ch>(list);
         CATS = (cats == null || cats.length == 0)
                 ? new String[]{CAT_FAV, CAT_ALL} : cats;
+        ALL_GROUPS = allGroups == null ? new ArrayList<String>() : new ArrayList<String>(allGroups);
     }
 
     static void resetBuiltin() {
         ALL = builtin();
         CATS = new String[]{CAT_FAV, CAT_ALL, CAT_CN, CAT_UHD, CAT_INTL, CAT_WS};
+        ALL_GROUPS = new ArrayList<String>();
+        ALL_GROUPS.add(CAT_CN); ALL_GROUPS.add(CAT_UHD);
+        ALL_GROUPS.add(CAT_INTL); ALL_GROUPS.add(CAT_WS);
     }
 
     static Ch byKey(String key) {

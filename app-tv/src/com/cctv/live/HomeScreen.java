@@ -7,19 +7,21 @@ import android.graphics.Shader;
 import android.view.KeyEvent;
 
 /**
- * 首页（UHF 式枢纽）：全屏直播画面作背景 + 4 个图标按钮。
+ * 首页（UHF 式枢纽）：全屏直播画面作背景 + 5 个图标按钮。
  *
  * V10.27：图标缩小；聚焦态文字改主题橙；无历史时焦点在最左「进入直播」，
  * 有历史时原路恢复到离开时的按钮；上下键直接换台。
+ * V10.43：新增「搜索」按钮，位于「进入直播」左侧；默认焦点仍是「进入直播」。
  */
 final class HomeScreen extends Screen {
 
-    private static final int N = 4;
-    private static final int[] ICONS = {Icons.PLAY, Icons.LIVE, Icons.GUIDE, Icons.SLIDERS};
-    private static final String[] LABELS = {"进入直播", "直播频道", "电视指南", "设置"};
-    private static final int[] TARGET = {0, MainActivity.S_CH, MainActivity.S_GUIDE, MainActivity.S_SET};
+    private static final int N = 5;
+    private static final int FOCUS_PLAY = 1;
+    private static final int[] ICONS = {Icons.SEARCH, Icons.PLAY, Icons.LIVE, Icons.GUIDE, Icons.SLIDERS};
+    private static final String[] LABELS = {"搜索", "进入直播", "直播频道", "电视指南", "设置"};
+    private static final int[] TARGET = {-1, -1, MainActivity.S_CH, MainActivity.S_GUIDE, MainActivity.S_SET};
 
-    private int focus = 0;
+    private int focus = FOCUS_PLAY;
     private Shader leftScrim, bottomScrim;
 
     private final Paint pLeft = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -43,7 +45,7 @@ final class HomeScreen extends Screen {
 
     HomeScreen(MainActivity a) { super(a); }
 
-    void resetFocus() { focus = 0; invalidate(); }
+    void resetFocus() { focus = FOCUS_PLAY; invalidate(); }
 
     /** 从其它页返回时恢复离开首页时的焦点。 */
     void onEnter(int saved) {
@@ -76,29 +78,30 @@ final class HomeScreen extends Screen {
         String nowTitle = act.nowTitle(ch.key);
         String timeRange = act.nowRange(ch.key);
 
-        // ---------- 4 图标按钮 ----------
-        float r = Ui.dpf(21);               // V10.27：缩小圆底
-        float gap = Ui.dpf(34);
-        float cy = H - Ui.dpf(84);
+        // ---------- 5 图标按钮 ----------
+        // V10.44：新增搜索后按钮变多，整体缩小圆底、图标与间距，保持轻盈
+        float r = Ui.dpf(17.5f);
+        float gap = Ui.dpf(22);
+        float cy = H - Ui.dpf(78);
         float cx0 = x0;
         boolean hasFocus = hasFocus();
         for (int i = 0; i < N; i++) {
             float cx = cx0 + i * (r * 2 + gap) + r;
             boolean on = hasFocus && focus == i;
             if (on) {
-                c.drawCircle(cx, cy, r + Ui.dpf(3), pRing);
+                c.drawCircle(cx, cy, r + Ui.dpf(2.5f), pRing);
                 c.drawCircle(cx, cy, r, pWhite);
             } else {
                 c.drawCircle(cx, cy, r, pCircleOff);
                 c.drawCircle(cx, cy, r, pCircleStroke);
             }
             int iconColor = on ? 0xFF0A0A0B : Ui.TEXT;
-            Icons.draw(c, ICONS[i], cx, cy, Ui.dpf(19), iconColor, 1.7f);
-            if (on) Ui.textCenter(c, LABELS[i], cx, cy + r + Ui.dpf(16), tLabel);
+            Icons.draw(c, ICONS[i], cx, cy, Ui.dpf(16), iconColor, 1.6f);
+            if (on) Ui.textCenter(c, LABELS[i], cx, cy + r + Ui.dpf(14), tLabel);
         }
         if (hasFocus) {
             float fx = cx0 + focus * (r * 2 + gap) + r;
-            c.drawCircle(fx, cy + r + Ui.dpf(27), Ui.dpf(2), pAccent);
+            c.drawCircle(fx, cy + r + Ui.dpf(24), Ui.dpf(2), pAccent);
         }
 
         // ---------- 节目信息 ----------
@@ -167,8 +170,9 @@ final class HomeScreen extends Screen {
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
                 act.rememberHomeFocus(focus);
+                if (focus == 0) { act.showChannelSearch(); return true; }
                 int t = TARGET[focus];
-                if (t == 0) act.enterPlayer(); else act.showScreen(t);
+                if (t == -1) act.enterPlayer(); else act.showScreen(t);
                 return true;
             default:
                 return false;

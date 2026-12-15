@@ -1,6 +1,11 @@
-# 交接手册 · CCTV 直播 TV 版（V10.25）
+# 交接手册 · CCTV 直播 TV 版（V10.44）
 
-> **✅ 当前状态（2026-12-14，V10.25）**：播放链路已打通。冷启动首帧约 3.8s，连续 7 次换台
+> **✅ 当前版本：V10.44（versionCode 54）**。V10.25 的 403 根治方案仍是官方通道路由的基础；
+> V10.36 之后新增了第三方直连（LibVLC）、IJK 内核修复、分组/频道覆盖层管理、搜索、
+> 本地导入、校验后覆盖更新等，完整清单见 [`V10.44-VS-V10.36.md`](V10.44-VS-V10.36.md)。
+> 下文 30 秒总览中的版本/文件数为早期记录，当前为 36 个 Java 文件 / 12928 行。
+>
+> **历史状态（2026-12-14，V10.25）**：播放链路已打通。冷启动首帧约 3.8s，连续 7 次换台
 > BK 第 1 次取票成功、1920×1080，无降级 H5E。关键改动是接入官方调度池 `s.yangshipin.cn`
 > 根治节点级 `403(403666)`，并缩短 H5E→BK 回切。证据与改动见 [`V10.25-FIX.md`](V10.25-FIX.md)、
 > [`官方取流链路移植可行性评估.md`](官方取流链路移植可行性评估.md)。
@@ -47,12 +52,12 @@
 | 项 | 值 |
 |---|---|
 | 包名 | `com.cctv.live` |
-| 当前版本 | `versionCode 35` / `versionName 10.25` |
+| 当前版本 | `versionCode 54` / `versionName 10.44` |
 | 目标机型 | 小米电视 4A（`MiTV4A`），Android 6.0.1 / API 23 |
 | 架构 | 单 Activity + 5 个自绘 `View` 页面，零 AndroidX；V10.13 起内置 IjkPlayer 软解内核 |
-| 代码量 | 26 个 Java 文件 |
+| 代码量 | 36 个 Java 文件 / 12928 行 |
 | 产物 | `cctv-live.apk`（含 armeabi-v7a 软解 so，约 2.6 MB） |
-| 播放链路 | `BkChannel`(取票) → `LiveProxy`(本地代理拉流) → `SoftPlayer`(IjkPlayer)/`VideoView`(播放) |
+| 播放链路 | 官方：`BkChannel`(取票) → `LiveProxy`(本地代理) → `VideoView`/`SoftPlayer`(可选内核)；第三方：`VideoView`(LibVLC) 直连 m3u8，失败回退代理 |
 | **当前状态** | **已打通**：官方调度池 + HTTPDNS 根治 403，冷启动首帧 ~3.8s，连续换台稳定 |
 | **H5E 解密状态** | **基本跑通（脚本约 97% / APK 约 92%）**：type5(IDR) stride 约 75% 已闭式（`key[0]&3==3 → key[3]或256`，**APK 已落地**）+ 25% 盲试（验证脚本 `tools/verify-h5e.js` 用「方向性 ratio」判据 + ffmpeg 已闭环，20/20 命中，APK 侧仍 BASE 兜底）；type1 恒 224；剩体育台约 2.5% 帧偶发竖条纹；卫视仍无 VDN 源 → [`H5E-STATUS.md`](H5E-STATUS.md) |
 
@@ -322,7 +327,13 @@ sed -i '' 's/CCTV Live V10.9/CCTV Live V10.10/' src/com/cctv/live/Nav.java
 | `Icons.java` | 87 | 矢量图标（Path 直绘） | 低 |
 | `Diag.java` | 58 | 诊断输出（同时写 logcat / stdout / 屏幕） | 低 |
 | `Prefs.java` | 58 | 设置存储 | 低 |
-| `Screen.java` | 33 | 页面基类 | 低 |
+| `Screen.java` | 60 | 页面基类 | 低 |
+
+> **V10.44 补充**：上表行数为 V10.25 时期快照。此后新增
+> `ChannelEdit.java`（分组/频道覆盖层）、`Catchup.java`（catchup 模板展开）；
+> `MainActivity` / `SettingsScreen` / `ChannelScreen` / `InputScreen` / `PlaylistRepo` /
+> `EpgRepo` / `SoftPlayer` 均有较大改动，当前规模与职责见
+> [`V10.44-VS-V10.36.md`](V10.44-VS-V10.36.md) 与 `README.md` 第七节。
 
 ### 5.2 播放链路的调用顺序
 

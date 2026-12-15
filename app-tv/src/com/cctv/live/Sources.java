@@ -24,8 +24,8 @@ final class Sources {
     private static final String KEY_PL_SEL = "pl_sel";
     private static final String KEY_UA = "global_ua";
 
-    static final String DEFAULT_UA =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+    /** V10.44：全局 UA 默认值改为 VLC 的 User-Agent（第三方播放列表兼容性更好）。 */
+    static final String DEFAULT_UA = "VLC/3.0.18 LibVLC/3.0.18";
 
     static final String EPG_CCTV = "https://api.cntv.cn";
     // V10.33：CCSH e.xml 已撤，改用 fanmingming（事实通用 XMLTV）；gzip 版可用 https://epg.zsdc.eu.org/t.xml.gz
@@ -134,6 +134,15 @@ final class Sources {
         return out;
     }
 
+    static boolean isBuiltinUrl(String url) {
+        return url == null || url.length() == 0 || url.startsWith("builtin:");
+    }
+
+    /** V10.43：恢复单选生效——只保留一个播放列表生效（砍掉多列表共存）。 */
+    static void setActiveOnly(int i) {
+        sp.edit().putInt(KEY_PL_SEL, i).apply();
+    }
+
     static void savePlaylists(List<Playlist> list) {
         try {
             JSONArray a = new JSONArray();
@@ -167,6 +176,23 @@ final class Sources {
     }
 
     /* ==================== 全局 UA ==================== */
+
+    /**
+     * V10.42：播放列表自带 EPG 地址（#EXTM3U url-tvg / #EXT-X-TV-URL）→ 自动登记为 EPG 源并生效。
+     * 已有同 URL 源时不重复添加、也不打断用户当前选择。返回新绑定源名（空 = 无变更）。
+     */
+    static String bindPlaylistEpg(String url, String plName) {
+        if (url == null || url.length() < 8) return "";
+        List<EpgSource> l = epgSources();
+        for (int i = 0; i < l.size(); i++) {
+            if (l.get(i).url != null && l.get(i).url.equals(url)) return "";
+        }
+        String name = "列表自带 · " + (plName == null || plName.length() == 0 ? "EPG" : plName);
+        l.add(new EpgSource(name, url, false));
+        saveEpgSources(l);
+        epgSel(l.size() - 1);
+        return name;
+    }
 
     static String globalUa() {
         String s = sp.getString(KEY_UA, null);

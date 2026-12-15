@@ -4,7 +4,10 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.view.KeyEvent;
 
+import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -16,7 +19,7 @@ final class SettingsScreen extends Screen {
     private static final int HEADER = 0, ROW = 1, TOGGLE = 2, VALUE = 3, ACTION = 4;
 
     private static final int M_MAIN = 0, M_EPG = 1, M_PL = 2, M_PL_EDIT = 3,
-            M_UA = 4, M_KEYS = 5, M_ADV = 6, M_SRC_DETAIL = 7;
+            M_UA = 4, M_KEYS = 5, M_ADV = 6, M_SRC_DETAIL = 7, M_CAT = 8, M_FILE = 9;
     private int mode = M_MAIN;
 
     private static final class Item {
@@ -25,6 +28,7 @@ final class SettingsScreen extends Screen {
         String title, desc, value;
         float y;
         boolean focusable;
+        boolean chevron;                // V10.44：仅确有下一级页面的菜单才画 >
     }
 
     // V10.29：UHF 分组卡片布局常量
@@ -34,7 +38,7 @@ final class SettingsScreen extends Screen {
             A_RECONNECT = 5, A_SOFT = 6, A_EPG_MANAGE = 7, A_PL_MANAGE = 8,
             A_UA = 9, A_KEYS = 10, A_LINE = 11, A_KEYSOUND = 12, A_DEBUG = 13,
             A_LOGO = 14, A_CLEAR = 15, A_TMDB = 16, A_PROXY = 17, A_ADV = 18,
-            A_VERSION = 19;
+            A_VERSION = 19, A_CAT = 20, A_PL_REFRESH = 21;
 
     private final List<Item> items = new ArrayList<Item>();
     private final List<Integer> focusables = new ArrayList<Integer>();
@@ -48,6 +52,65 @@ final class SettingsScreen extends Screen {
     private int detailIndex = 0;
     /** V10.31：本帧实际面板底边；内容少时按内容收缩，主列表仍铺满。 */
     private float panelBottom = 0f;
+    /** V10.44：软键盘高度（px），面板在可用区域内重新计算，避免输入时被遮挡。 */
+    private int imeInset = 0;
+
+    void setImeInset(int px) {
+        if (px < 0) px = 0;
+        if (px == imeInset) return;
+        imeInset = px;
+        invalidate();
+    }
+
+    private float effH() {
+        return Math.max(Ui.dpf(180f), getHeight() - imeInset);
+    }
+
+    /** V10.43：分组管理滚动与移动模式状态。 */
+    private int catScroll = 0;
+    private boolean catMoveMode = false;
+    private List<String> catMoveList = new ArrayList<String>();
+    /** V10.44：长按确定进入移动的可靠实现——按下先挂起改名，出现长按重复事件则改为进入移动模式。 */
+    private int pendingRenameSel = -1;
+    private String pendingRenameName;
+    private final android.os.Handler uiH =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable renameTask = new Runnable() {
+        public void run() {
+            if (pendingRenameSel >= 0 && pendingRenameName != null) {
+                String nm = pendingRenameName;
+                pendingRenameSel = -1;
+                pendingRenameName = null;
+                renameCat(nm);
+            }
+        }
+    };
+
+    private void cancelPendingRename() {
+        pendingRenameSel = -1;
+        pendingRenameName = null;
+        uiH.removeCallbacks(renameTask);
+    }
+
+    /** V10.44：确定键抬起 —— 短按立即执行改名（长按已在重复事件里转为移动模式）。 */
+    void onKeyUp(int keyCode) {
+        if (mode == M_CAT && !catMoveMode && pendingRenameSel >= 0 && isConfirm(keyCode)) {
+            uiH.removeCallbacks(renameTask);
+            renameTask.run();
+        }
+    }
+
+    /** V10.43：应用内文件浏览（本地播放列表导入）。 */
+    private File fileDir;
+    private int fileSel = 0, fileScroll = 0;
+    private static final class FileEntry {
+        File f; int type;   // 0=上级目录 1=目录 2=文件
+        FileEntry(File f, int t) { this.f = f; this.type = t; }
+    }
+    private final List<FileEntry> fileEntries = new ArrayList<FileEntry>();
+
+    private static final float CAT_ROW_H = 42f, FILE_ROW_H = 40f;
+    private static final float CAT_BTN_H = 44f, CAT_BTN_PAD = 20f;
 
     private final Paint pDim = Ui.fill(0x9E000000);
     private final Paint pPanel = Ui.fill(0xF0171719);
@@ -81,6 +144,10 @@ final class SettingsScreen extends Screen {
     void onEnterScreen() {
         act.hideUaInline();
         mode = M_MAIN;
+        catMoveMode = false;
+        catScroll = 0;
+        fileDir = null;
+        fileEntries.clear();
         build();
         focusIdx = 0;
         scroll = 0;
@@ -98,18 +165,24 @@ final class SettingsScreen extends Screen {
         head("电视指南");
         row("管理电视指南", "生效 / 编辑 / 删除 / 添加 EPG 源", VALUE, A_EPG_MANAGE)
                 .icon = Icons.EPG;
-        row("立即刷新节目单", "清缓存并重新拉取", ACTION, A_REFRESH).icon = Icons.REFRESH;
+        row("更新当前节目单", "重新下载当前生效 EPG，校验有效后覆盖", ACTION, A_REFRESH)
+                .icon = Icons.REFRESH;
 
         head("播放列表");
-        row("管理播放列表", "自定义 m3u；生效后仅显示列表内频道", VALUE, A_PL_MANAGE)
+        row("管理播放列表", "单选生效 · 支持 m3u / m3u8 / txt 本地导入", VALUE, A_PL_MANAGE)
                 .icon = Icons.LIST;
+        row("更新当前播放列表", "重新下载并校验当前播放列表后覆盖", ACTION, A_PL_REFRESH)
+                .icon = Icons.REFRESH;
         row("全局 User Agent", "播放列表未定义时使用", VALUE, A_UA).icon = Icons.USER;
+        row("分组与频道管理", "改名 / 合并 / 排序 / 隐藏 / 恢复默认", VALUE, A_CAT).icon = Icons.SLIDERS;
+
+        head("内置官方频道");
+        row("清晰度", "仅内置官方频道生效（第三方清晰度由源决定）", VALUE, A_QUALITY).icon = Icons.QUALITY;
+        row("播放线路", "BK 优先 / 仅官网 · 仅内置官方频道", VALUE, A_LINE)
+                .icon = Icons.SIGNAL;
+        row("播放器内核", "系统 VideoView / IJK FFmpeg · 仅内置官方频道", VALUE, A_SOFT).icon = Icons.CHIP;
 
         head("播放");
-        row("清晰度", "切换后重新拉流", VALUE, A_QUALITY).icon = Icons.QUALITY;
-        row("播放线路", "自定义列表不参与 BK/H5E", VALUE, A_LINE)
-                .icon = Icons.SIGNAL;
-        row("软解内核", "IJK 软解，重启生效", TOGGLE, A_SOFT).icon = Icons.CHIP;
         row("重新连接", "强制重建当前推流", ACTION, A_RECONNECT).icon = Icons.LINK;
 
         head("高级");
@@ -121,6 +194,14 @@ final class SettingsScreen extends Screen {
         head("帮助与关于");
         row("按键功能说明", "遥控器 / 触摸操作一览", ACTION, A_KEYS).icon = Icons.HELP;
         row("版本信息", "CCTV Live 版本号与构建信息", VALUE, A_VERSION).icon = Icons.TAG;
+
+        // V10.44：只有真正会进入下一级页面的项才显示右侧 >
+        for (int i = 0; i < items.size(); i++) {
+            Item it = items.get(i);
+            if (it.kind != VALUE) continue;
+            it.chevron = it.action == A_EPG_MANAGE || it.action == A_PL_MANAGE
+                    || it.action == A_UA || it.action == A_ADV || it.action == A_CAT;
+        }
     }
 
     private String appVersion() {
@@ -155,7 +236,7 @@ final class SettingsScreen extends Screen {
     }
 
     /** 最大面板区域的顶部：主列表/指南/频道统一基准。 */
-    private float basePanelTop() { return getHeight() * 0.30f; }
+    private float basePanelTop() { return effH() * 0.30f; }
 
     /** V10.31：面板水平真正居中，左右边距相等。 */
     private float panelX() { return Ui.panelX(getWidth()); }
@@ -167,14 +248,18 @@ final class SettingsScreen extends Screen {
 
     /** V10.31：按内容计算面板高度；主列表/按键说明占满最大高度。 */
     private float contentHeightForMode() {
-        float maxH = getHeight() - basePanelTop();
+        float maxH = effH() - basePanelTop();
         if (mode == M_MAIN || mode == M_KEYS) return maxH;
+        if (mode == M_EPG || mode == M_PL) {
+            // V10.44：底部多出「更新所有EPG / 更新所有播放列表」按钮，按实际几何计算高度
+            int n = sourceCount(mode == M_EPG);
+            int extra = mode == M_EPG ? 2 : 3;
+            float needed = Ui.dpf(58 + 18) + n * Ui.dpf(50)
+                    + Ui.dpf(12 + extra * 46 + (extra - 1) * 12 + 26);
+            return Math.min(maxH, needed);
+        }
         int rows;
         switch (mode) {
-            case M_EPG:
-            case M_PL:
-                rows = sourceCount(mode == M_EPG) + 1; // 源行 + 添加行
-                break;
             case M_SRC_DETAIL:
                 rows = detailActionCount();
                 break;
@@ -182,8 +267,19 @@ final class SettingsScreen extends Screen {
                 rows = 5;
                 break;
             case M_UA:
-                rows = 3; // 当前值卡片约 84dp + 按钮行 40dp
+                rows = 3; // 输入UserAgent 卡片约 84dp + 按钮行 40dp
                 break;
+            case M_CAT: {
+                int n = Math.max(1, Channels.ALL_GROUPS.size());
+                float needed = Ui.dpf(58 + 18) + n * Ui.dpf(CAT_ROW_H)
+                        + Ui.dpf(12 + CAT_BTN_H + CAT_BTN_PAD);
+                return Math.min(maxH, needed);
+            }
+            case M_FILE: {
+                int n = Math.max(3, fileEntries.size());
+                float needed = Ui.dpf(58 + 18) + n * Ui.dpf(FILE_ROW_H) + Ui.dpf(20);
+                return Math.min(maxH, needed);
+            }
             case M_ADV:
                 rows = 3;
                 break;
@@ -201,15 +297,15 @@ final class SettingsScreen extends Screen {
      */
     private float panelTop() {
         float base = basePanelTop();
-        float maxH = getHeight() - base;
+        float maxH = effH() - base;
         float ch = contentHeightForMode();
         if (ch >= maxH) return base;
         // V10.31：下移到底，但保留 24dp 底部内边距，避免贴死屏幕边缘。
-        return Math.max(base, getHeight() - ch - Ui.dpf(24));
+        return Math.max(base, effH() - ch - Ui.dpf(24));
     }
 
     private float panelBottomForMode() {
-        return Math.min(getHeight(), panelTop() + contentHeightForMode());
+        return Math.min(effH(), panelTop() + contentHeightForMode());
     }
 
     /**
@@ -231,8 +327,9 @@ final class SettingsScreen extends Screen {
 
     @Override
     protected void onDraw(Canvas c) {
-        float W = getWidth(), H = getHeight();
-        c.drawRect(0, 0, W, H, pDim);
+        float W = getWidth();
+        c.drawRect(0, 0, W, getHeight(), pDim);
+        float H = effH();
         float px = panelX(), pw = panelW();
         panelBottom = panelBottomForMode();
         Ui.rr(c, px, panelTop(), px + pw, panelBottom, Ui.dpf(16), pPanel);
@@ -246,6 +343,8 @@ final class SettingsScreen extends Screen {
         if (mode == M_UA) { drawUaPage(c); return; }
         if (mode == M_KEYS) { drawKeys(c); return; }
         if (mode == M_ADV) { drawAdv(c); return; }
+        if (mode == M_CAT) { drawCatManage(c); return; }
+        if (mode == M_FILE) { drawFilePicker(c); return; }
 
         layout();
         float x0 = cx(), w = cw();
@@ -315,9 +414,12 @@ final class SettingsScreen extends Screen {
                 Paint vp = f ? tValF : tVal;
                 float vw = vp.measureText(v);
                 // V10.31：右侧值文字按字体度量居中，与箭头共用行中心 cy。
-                Ui.textLeft(c, v, rx - vw - Ui.dpf(14), y + rh / 2f, vp);
-                Icons.draw(c, Icons.CHEVRON, rx - Ui.dpf(2), y + rh / 2f, Ui.dpf(9),
-                        f ? 0xFF3A3A3E : 0xFF6E6E73, 1.4f);
+                float vRight = it.chevron ? rx - Ui.dpf(14) : rx;
+                Ui.textLeft(c, v, vRight - vw, y + rh / 2f, vp);
+                if (it.chevron) {
+                    Icons.draw(c, Icons.CHEVRON, rx - Ui.dpf(2), y + rh / 2f, Ui.dpf(9),
+                            f ? 0xFF3A3A3E : 0xFF6E6E73, 1.4f);
+                }
             }
             // ACTION 项没有二级菜单，不画 >
         }
@@ -330,7 +432,6 @@ final class SettingsScreen extends Screen {
             case A_KEYSOUND: return Prefs.keySound();
             case A_DEBUG: return Prefs.debug();
             case A_COLOR: return Prefs.colorful();
-            case A_SOFT: return Prefs.softDecode();
             default: return false;
         }
     }
@@ -339,10 +440,14 @@ final class SettingsScreen extends Screen {
         switch (it.action) {
             case A_QUALITY: return Prefs.qualityLabel();
             case A_LINE: return new String[]{"BK 优先·兜底", "仅官网"}[Prefs.lineMode()];
+            case A_SOFT: return Prefs.playerCore() == Prefs.CORE_IJK
+                    ? "IJK FFmpeg" : "系统 VideoView";
+            case A_CAT: return "管理";
             case A_EPG_MANAGE: return Sources.currentEpg().name;
             case A_PL_MANAGE: return Sources.currentPlaylist().name;
             case A_UA: return "已设置";
             case A_ADV: return "配置";
+            case A_VERSION: return "V" + appVersion();
             default: return it.value;
         }
     }
@@ -389,14 +494,26 @@ final class SettingsScreen extends Screen {
             }
         }
 
-        // 添加按钮（独立卡片行）
-        float addY = cardBot + Ui.dpf(12);
-        boolean addF = hasFocus() && sel == n;
-        Ui.rr(c, x0, addY, x0 + w, addY + Ui.dpf(46), Ui.dpf(10), addF ? pRowF : pCard);
-        Icons.draw(c, Icons.PLUS, x0 + Ui.dpf(22), addY + Ui.dpf(23), Ui.dpf(15),
-                addF ? 0xFF0A0A0B : Ui.ACCENT, 2f);
-        Ui.textLeft(c, "+ 添加" + (epg ? " EPG 源" : " 播放列表"), x0 + Ui.dpf(44), addY + Ui.dpf(23),
-                addF ? tRowF : tRow);
+        // 底部操作按钮（独立卡片行）：添加 / 本地导入（仅播放列表）/ 更新所有
+        String[] btnLabels;
+        int[] btnIcons;
+        if (epg) {
+            btnLabels = new String[]{"添加 EPG 源", "更新所有EPG"};
+            btnIcons = new int[]{Icons.PLUS, Icons.REFRESH};
+        } else {
+            btnLabels = new String[]{"添加播放列表", "从本地文件导入播放列表", "更新所有播放列表"};
+            btnIcons = new int[]{Icons.PLUS, Icons.FOLDER, Icons.REFRESH};
+        }
+        float btnY = cardBot + Ui.dpf(12);
+        for (int k = 0; k < btnLabels.length; k++) {
+            boolean bf = hasFocus() && sel == n + k;
+            Ui.rr(c, x0, btnY, x0 + w, btnY + Ui.dpf(46), Ui.dpf(10), bf ? pRowF : pCard);
+            Icons.draw(c, btnIcons[k], x0 + Ui.dpf(22), btnY + Ui.dpf(23), Ui.dpf(15),
+                    bf ? 0xFF0A0A0B : Ui.ACCENT, 2f);
+            Ui.textLeft(c, btnLabels[k], x0 + Ui.dpf(44), btnY + Ui.dpf(23),
+                    bf ? tRowF : tRow);
+            btnY += Ui.dpf(46) + Ui.dpf(12);
+        }
     }
 
     /** V10.29：源详情页——UHF 式操作列表（生效/编辑/刷新或管理/删除）。 */
@@ -410,7 +527,7 @@ final class SettingsScreen extends Screen {
         int[] icons = new int[n];
         String[] labels = new String[n];
         icons[0] = Icons.CHECKCIRCLE;
-        labels[0] = detailEpg ? "生效" : "生效 / 重载";
+        labels[0] = "生效";
         icons[1] = Icons.DOC;
         labels[1] = "编辑详细信息";
         icons[2] = detailEpg ? Icons.REFRESH : Icons.EPG;
@@ -431,8 +548,12 @@ final class SettingsScreen extends Screen {
                     f ? 0xFF0A0A0B : (i == 3 ? 0xFFFF5A4D : Ui.TEXT2), 1.7f);
             Paint tp = f ? tRowF : tRow;
             Ui.textLeft(c, labels[i], x0 + Ui.dpf(44), ry + rowH / 2f, tp);
-            Icons.draw(c, Icons.CHEVRON, x0 + w - Ui.dpf(18), ry + rowH / 2f, Ui.dpf(9),
-                    f ? 0xFF3A3A3E : 0xFF6E6E73, 1.4f);
+            // V10.44：仅「编辑详细信息」「管理 EPG」有下一级页面，其余即时操作不画 >
+            boolean hasSub = i == 1 || (i == 2 && !detailEpg);
+            if (hasSub) {
+                Icons.draw(c, Icons.CHEVRON, x0 + w - Ui.dpf(18), ry + rowH / 2f, Ui.dpf(9),
+                        f ? 0xFF3A3A3E : 0xFF6E6E73, 1.4f);
+            }
         }
     }
 
@@ -446,7 +567,8 @@ final class SettingsScreen extends Screen {
         return epg ? Sources.epgSources().get(i).url : Sources.playlists().get(i).url;
     }
     private boolean isActive(boolean epg, int i) {
-        return epg ? Sources.epgSel() == i : Sources.plSel() == i;
+        if (epg) return Sources.epgSel() == i;
+        return Sources.plSel() == i;
     }
 
     /** V10.31：官方电视指南与内置官方频道不可删除；其它内置预设仍允许管理。 */
@@ -488,27 +610,28 @@ final class SettingsScreen extends Screen {
         Ui.drawTextTop(c, "Header 格式：Name: Value，多条用 | 分隔", x0, panelBottom - Ui.dpf(20), tBody);
     }
 
-    /** V10.31：User Agent 页内输入——当前值即输入框，下方“确定 / 恢复默认”。 */
+    /** V10.31：User Agent 页内输入——输入框即卡片，下方“确定 / 恢复默认”。 */
     private void drawUaPage(Canvas c) {
         float x0 = cx(), w = cw();
         float y0 = titleBar(c, "全局 User Agent", tH2);
 
-        c.drawText("当前值", x0 + Ui.dpf(2), y0 + Ui.dpf(12), tSec);
+        // V10.44：文案更明确，且输入框由 Canvas 卡片统一画一个框（避免内外双边框）
+        c.drawText("输入UserAgent", x0 + Ui.dpf(2), y0 + Ui.dpf(12), tSec);
         float cardTop = y0 + Ui.dpf(18), cardH = Ui.dpf(84);
         Ui.rr(c, x0, cardTop, x0 + w, cardTop + cardH, Ui.dpf(10), pCard);
-        // V10.31：输入框获得焦点时显示橙色描边，解决“有焦点无样式”。
         if (sel == 0) Ui.rr(c, x0, cardTop, x0 + w, cardTop + cardH, Ui.dpf(10), pFocusRing);
-        // 原生 EditText 覆盖在卡片内，负责实际输入；Canvas 只画标签与焦点样式。
-        act.layoutUaInline(x0 + Ui.dpf(16), cardTop + Ui.dpf(8),
-                w - Ui.dpf(32), cardH - Ui.dpf(16));
+        // 原生 EditText 覆盖在卡片内，负责实际输入（本身无边框/背景）。
+        act.layoutUaInline(x0, cardTop + Ui.dpf(6), w, cardH - Ui.dpf(12));
 
-        float by = cardTop + cardH + Ui.dpf(12);
-        float gap = Ui.dpf(12), bw = (w - gap) / 2f, bh = Ui.dpf(40);
+        // V10.44：两个按钮缩小宽度并整体居中，不占满整行
+        float by = cardTop + cardH + Ui.dpf(14);
+        float gap = Ui.dpf(14), bw = Ui.dpf(132), bh = Ui.dpf(40);
+        float startX = x0 + (w - (bw * 2 + gap)) / 2f;
         String[] labels = {"确定", "恢复默认"};
         for (int i = 0; i < labels.length; i++) {
-            float bx = x0 + i * (bw + gap);
+            float bx = startX + i * (bw + gap);
             boolean f = sel == i + 1;
-            Ui.rr(c, bx, by, bx + bw, by + bh, Ui.dpf(8), f ? pAccent : pCard);
+            Ui.rr(c, bx, by, bx + bw, by + bh, Ui.dpf(10), f ? pAccent : pCard);
             Ui.textCenter(c, labels[i], bx + bw / 2f, by + bh / 2f, f ? tRowF : tRow);
         }
     }
@@ -518,6 +641,12 @@ final class SettingsScreen extends Screen {
         if (mode != M_UA) return false;
         switch (keyCode) {
             case KeyEvent.KEYCODE_BACK:
+                // V10.44：输入状态先退回按钮焦点，再按一次才返回上级页面
+                if (sel == 0) {
+                    sel = 1;
+                    applyUaInlineFocus();
+                    return true;
+                }
                 act.hideUaInline();
                 mode = M_MAIN;
                 build();
@@ -550,9 +679,10 @@ final class SettingsScreen extends Screen {
                     toast("已保存 User Agent");
                     invalidate();
                 } else {
+                    // V10.44：恢复默认不清空输入框，改为填入并显示 VLC 默认 UA
                     Sources.globalUa("");
-                    act.setUaInlineText("");
-                    toast("User Agent 已恢复默认");
+                    act.setUaInlineText(Sources.DEFAULT_UA);
+                    toast("已恢复默认 User Agent");
                     invalidate();
                 }
                 return true;
@@ -611,16 +741,316 @@ final class SettingsScreen extends Screen {
         Ui.drawTextTop(c, "raw 代理用于 raw.githubusercontent.com 地址，可留空", x0, panelBottom - Ui.dpf(20), tBody);
     }
 
+    /* ==================== V10.43 分组与频道管理 ==================== */
+
+    private int countOfCat(String cat) {
+        int n = 0;
+        for (int i = 0; i < Channels.ALL.size(); i++) {
+            if (cat.equals(Channels.ALL.get(i).cat)) n++;
+        }
+        return n;
+    }
+
+    /**
+     * 分组管理页：
+     *  - 内容少时 HUD 高度贴合内容并整体下移到底（保底 24dp 底部内边距）
+     *  - 分组多超过上限高度时保持上限高度，列表内部滚动，底部按钮固定
+     *  - 底部居中「恢复默认」按钮；页面不显示任何按键说明
+     */
+    private void drawCatManage(Canvas c) {
+        float x0 = cx(), w = cw();
+        float y0 = titleBar(c, catMoveMode ? "移动分组" : "分组与频道管理", tH2);
+        List<String> groups = catMoveMode ? catMoveList : Channels.ALL_GROUPS;
+        int n = groups.size();
+        boolean focusBtn = hasFocus() && sel >= n;
+
+        c.drawText("分组", x0 + Ui.dpf(2), y0 + Ui.dpf(12), tSec);
+        float listTop = y0 + Ui.dpf(18);
+        float rowH = Ui.dpf(CAT_ROW_H);
+        float btnBottom = panelBottom - Ui.dpf(CAT_BTN_PAD);
+        float btnTop = btnBottom - Ui.dpf(CAT_BTN_H);
+        float listBottom = btnTop - Ui.dpf(12);
+        float viewH = Math.max(rowH, listBottom - listTop);
+        int vis = Math.max(1, (int) Math.floor(viewH / rowH));
+        int rows = Math.max(1, n);
+
+        if (sel >= 0 && sel < n) {
+            if (sel < catScroll) catScroll = sel;
+            if (sel >= catScroll + vis) catScroll = sel - vis + 1;
+        }
+        int maxScroll = Math.max(0, rows - vis);
+        if (catScroll > maxScroll) catScroll = maxScroll;
+        if (catScroll < 0) catScroll = 0;
+
+        float cardBottom = rows <= vis ? listTop + rows * rowH : listBottom;
+        Ui.rr(c, x0, listTop, x0 + w, cardBottom, Ui.dpf(10), pCard);
+
+        if (n == 0) {
+            Ui.textCenter(c, "暂无分组", x0 + w / 2f, listTop + rowH / 2f, tBody);
+        }
+        c.save();
+        c.clipRect(x0, listTop, x0 + w, listBottom);
+        for (int i = catScroll; i < Math.min(n, catScroll + vis); i++) {
+            float y = listTop + (i - catScroll) * rowH;
+            boolean f = hasFocus() && sel == i;
+            String nm = groups.get(i);
+            boolean hide = ChannelEdit.catHidden(nm);
+            if (f) {
+                Ui.rr(c, x0, y, x0 + w, y + rowH, Ui.dpf(10),
+                        catMoveMode ? pAccent : pRowF);
+            }
+            if (i > 0) c.drawRect(x0 + Ui.dpf(12), y, x0 + w - Ui.dpf(12), y + Ui.dpf(0.6f), pSep);
+            Paint tp = f ? tRowF : tRow, dp = f ? tDescF : tDesc;
+            String label = nm;
+            if (catMoveMode && f) label = "‹ " + nm + " ›";
+            Ui.textLeft(c, Ui.cut(label, tp, w - Ui.dpf(110)), x0 + Ui.dpf(16),
+                    y + rowH / 2f, tp);
+            String cnt = hide ? "已隐藏" : countOfCat(nm) + " 路";
+            Ui.textLeft(c, cnt, x0 + w - Ui.dpf(20) - dp.measureText(cnt),
+                    y + rowH / 2f, dp);
+        }
+        c.restore();
+
+        // 底部居中「恢复默认」按钮
+        float bw = Ui.dpf(200), bx = x0 + (w - bw) / 2f;
+        Ui.rr(c, bx, btnTop, bx + bw, btnBottom, Ui.dpf(10), focusBtn ? pAccent : pCard);
+        Ui.textCenter(c, "恢复默认", bx + bw / 2f, (btnTop + btnBottom) / 2f,
+                focusBtn ? tRowF : tRow);
+    }
+
+    private void startCatMove() {
+        if (sel < 0 || sel >= Channels.ALL_GROUPS.size()) return;
+        catMoveList = new ArrayList<String>(Channels.ALL_GROUPS);
+        catMoveMode = true;
+    }
+
+    private void toggleCatHide(String display) {
+        boolean hide = ChannelEdit.catHidden(display);
+        if (!hide) {
+            int visible = 0;
+            for (int i = 0; i < Channels.ALL_GROUPS.size(); i++) {
+                if (!ChannelEdit.catHidden(Channels.ALL_GROUPS.get(i))) visible++;
+            }
+            if (visible <= 1) { toast("至少保留一个可见分组"); return; }
+        }
+        ChannelEdit.setCatHidden(display, !hide);
+        act.reloadChannelsFromCache();
+        int n = Channels.ALL_GROUPS.size();
+        if (sel > n) sel = n;
+        invalidate();
+    }
+
+    private void renameCat(final String display) {
+        act.promptInput("分组改名", display, "text", new InputScreen.Cb() {
+            public void onDone(String v) {
+                String to = v == null ? "" : v.trim();
+                if (to.length() == 0) return;
+                if (Channels.CAT_ALL.equals(to) || Channels.CAT_FAV.equals(to)) {
+                    toast("该名称为系统保留分组，请换一个名称");
+                    return;
+                }
+                // 改成已有分组名 = 合并
+                ChannelEdit.renameGroup(display, to);
+                act.reloadChannelsFromCache();
+                sel = 0;
+                catScroll = 0;
+                invalidate();
+            }
+            public void onCancel() {}
+        });
+    }
+
+    private void resetCatEdits() {
+        ChannelEdit.clear();
+        act.reloadChannelsFromCache();
+        sel = 0;
+        catScroll = 0;
+        catMoveMode = false;
+        toast("已恢复默认分组与频道");
+        invalidate();
+    }
+
+    /* ==================== V10.43 本地播放列表文件浏览 ==================== */
+
+    private static boolean isPlaylistFile(String name) {
+        if (name == null) return false;
+        String l = name.toLowerCase();
+        return l.endsWith(".m3u") || l.endsWith(".m3u8") || l.endsWith(".txt");
+    }
+
+    private static boolean canList(File f) {
+        if (f == null || !f.isDirectory() || !f.canRead()) return false;
+        try {
+            return f.listFiles() != null;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    void openLocalFilePicker() {
+        File root = null;
+        String[] cands = {
+                android.os.Environment.getExternalStorageDirectory() == null ? null
+                        : android.os.Environment.getExternalStorageDirectory().getAbsolutePath(),
+                "/storage/emulated/0", "/sdcard"
+        };
+        for (int i = 0; i < cands.length; i++) {
+            String p = cands[i];
+            if (p == null) continue;
+            File f = new File(p);
+            if (canList(f)) { root = f; break; }
+        }
+        if (root == null) {
+            File ext = act.getExternalFilesDir(null);
+            if (ext != null && ext.isDirectory()) {
+                root = ext;
+                act.toast("无法访问共享存储，仅显示应用目录");
+            } else {
+                act.toast("无法读取本地存储");
+                return;
+            }
+        }
+        fileDir = root;
+        fileSel = 0;
+        fileScroll = 0;
+        loadFileDir();
+        mode = M_FILE;
+        invalidate();
+    }
+
+    private void loadFileDir() {
+        fileEntries.clear();
+        if (fileDir == null) return;
+        File parent = fileDir.getParentFile();
+        if (parent != null && parent.isDirectory() && parent.canRead()) {
+            fileEntries.add(new FileEntry(parent, 0));
+        }
+        File[] fs = fileDir.listFiles();
+        List<File> dirs = new ArrayList<File>();
+        List<File> files = new ArrayList<File>();
+        if (fs != null) {
+            for (int i = 0; i < fs.length; i++) {
+                File f = fs[i];
+                String nm = f.getName();
+                if (nm.startsWith(".")) continue;
+                if (f.isDirectory()) dirs.add(f);
+                else if (f.isFile() && isPlaylistFile(nm)) files.add(f);
+            }
+        }
+        Comparator<File> cmp = new Comparator<File>() {
+            public int compare(File a, File b) {
+                return a.getName().toLowerCase().compareTo(b.getName().toLowerCase());
+            }
+        };
+        Collections.sort(dirs, cmp);
+        Collections.sort(files, cmp);
+        for (int i = 0; i < dirs.size(); i++) fileEntries.add(new FileEntry(dirs.get(i), 1));
+        for (int i = 0; i < files.size(); i++) fileEntries.add(new FileEntry(files.get(i), 2));
+    }
+
+    private void fileUp() {
+        if (fileDir == null) { mode = M_PL; invalidate(); return; }
+        File parent = fileDir.getParentFile();
+        if (parent != null && parent.isDirectory() && parent.canRead()) {
+            fileDir = parent;
+            fileSel = 0;
+            fileScroll = 0;
+            loadFileDir();
+        } else {
+            mode = M_PL;
+        }
+        invalidate();
+    }
+
+    private void drawFilePicker(Canvas c) {
+        float x0 = cx(), w = cw();
+        float y0 = titleBar(c, "选择播放列表文件", tH2);
+        String path = fileDir == null ? "" : fileDir.getAbsolutePath();
+        c.drawText(Ui.cut(path, tSec, w - Ui.dpf(4)), x0 + Ui.dpf(2), y0 + Ui.dpf(12), tSec);
+
+        float listTop = y0 + Ui.dpf(18);
+        float rowH = Ui.dpf(FILE_ROW_H);
+        float listBottom = panelBottom - Ui.dpf(20);
+        int n = fileEntries.size();
+        int vis = Math.max(1, (int) Math.floor((listBottom - listTop) / rowH));
+        if (fileSel < fileScroll) fileScroll = fileSel;
+        if (fileSel >= fileScroll + vis) fileScroll = fileSel - vis + 1;
+        int maxS = Math.max(0, n - vis);
+        if (fileScroll > maxS) fileScroll = maxS;
+        if (fileScroll < 0) fileScroll = 0;
+
+        int rows = Math.max(3, n);
+        float cardBottom = n <= vis ? listTop + rows * rowH : listBottom;
+        Ui.rr(c, x0, listTop, x0 + w, Math.min(listBottom, cardBottom), Ui.dpf(10), pCard);
+        if (n == 0) {
+            Ui.textCenter(c, "此目录没有 m3u / m3u8 / txt 文件", x0 + w / 2f,
+                    listTop + rowH, tBody);
+            return;
+        }
+        c.save();
+        c.clipRect(x0, listTop, x0 + w, listBottom);
+        for (int i = fileScroll; i < Math.min(n, fileScroll + vis); i++) {
+            float y = listTop + (i - fileScroll) * rowH;
+            FileEntry e = fileEntries.get(i);
+            boolean f = hasFocus() && fileSel == i;
+            if (f) Ui.rr(c, x0, y, x0 + w, y + rowH, Ui.dpf(10), pRowF);
+            if (i > 0) c.drawRect(x0 + Ui.dpf(12), y, x0 + w - Ui.dpf(12), y + Ui.dpf(0.6f), pSep);
+            int icon = e.type == 0 ? Icons.BACK : (e.type == 1 ? Icons.FOLDER : Icons.DOC);
+            Icons.draw(c, icon, x0 + Ui.dpf(22), y + rowH / 2f, Ui.dpf(14),
+                    f ? 0xFF0A0A0B : Ui.TEXT2, 1.7f);
+            String label = e.type == 0 ? "返回上级" : e.f.getName();
+            Paint tp = f ? tRowF : tRow, dp = f ? tDescF : tDesc;
+            Ui.textLeft(c, Ui.cut(label, tp, w - Ui.dpf(110)), x0 + Ui.dpf(44),
+                    y + rowH / 2f, tp);
+            if (e.type == 2) {
+                String sz = Math.max(1, (e.f.length() + 1023) / 1024) + " KB";
+                Ui.textLeft(c, sz, x0 + w - Ui.dpf(18) - dp.measureText(sz),
+                        y + rowH / 2f, dp);
+            }
+        }
+        c.restore();
+    }
+
+    private void onFileEntryPicked(FileEntry e) {
+        if (e == null) return;
+        if (e.type == 0) {
+            fileDir = e.f;
+            fileSel = 0;
+            fileScroll = 0;
+            loadFileDir();
+            invalidate();
+            return;
+        }
+        if (e.type == 1) {
+            if (!canList(e.f)) { toast("无法读取该目录"); return; }
+            fileDir = e.f;
+            fileSel = 0;
+            fileScroll = 0;
+            loadFileDir();
+            invalidate();
+            return;
+        }
+        String err = act.importLocalPlaylist(e.f);
+        if (err != null) {
+            toast(err);
+            return;
+        }
+        mode = M_PL;
+        sel = Sources.plSel();
+        invalidate();
+    }
+
     private void drawKeys(Canvas c) {
         float H = getHeight();
         float x0 = cx(), w = cw();
         float y0 = titleBar(c, "按键功能说明", tH2);
         String[][] groups = {
                 {"首页", "左右 选择 · 确定 进入 · 上下 换台 · 返回 二次确认退出"},
-                {"直播频道", "上下左右 移动焦点 · 确定 全屏播放 · 菜单 收藏\n返回 先回分组按钮，再回首页；分组左右循环"},
-                {"播放页 · HUD 收起", "上下 换台 · 确定 暂停/播放（恢复重新拉实时流）\n左 频道列表 · 右 播放控件 · 菜单 电视指南 · 返回 退出"},
+                {"直播频道", "上下左右 移动焦点 · 确定 播放 · 菜单 收藏\n分组上确定进入移动排序（左右移动、确定固定）"},
+                {"分组移动", "直播频道：聚焦分组按确定进入，左右移动，再按确定固定\n分组管理：聚焦分组长按确定进入，上下移动，确定保存"},
+                {"分组管理", "确定 改名（同名=合并）· 菜单 隐藏/恢复\n底部 恢复默认 一键取消隐藏/合并/排序"},
+                {"播放页 · HUD 收起", "上下 换台 · 确定 暂停/播放（恢复重新拉实时流）\n左 播放控件 · 右 频道列表 · 菜单 电视指南 · 返回 退出"},
                 {"播放页 · 控件 HUD", "上下左右 移动焦点 · 确定 执行 · 返回 关闭\n线路/分辨率就地选择；进度条左右微调、长按快进快退"},
-                {"播放控件", "媒体信息 / 外部播放器 / 硬件解码 / 软解码 / 自适应帧率 / 直播进度"},
                 {"电视指南", "上下 频道 · 左右 节目 · 确定 播放 · 菜单 回到当前时间 · 返回 上层"},
                 {"设置", "上下 选择 · 确定 进入/切换 · 返回 逐层返回上级"},
                 {"手机触摸", "滑动 = 方向键 · 轻点 = 确定；横竖屏自适应"}
@@ -633,7 +1063,7 @@ final class SettingsScreen extends Screen {
         for (String[] g : groups) {
             String[] lines = g[1].split("\\n");
             int lineN = Math.min(2, lines.length);
-            float cardH = Ui.dpf(12 + 15 * lineN + 10);
+            float cardH = Ui.dpf(9 + 15 * lineN + 8);
             if (y + cardH > bottomLimit) break;
             Ui.rr(c, x0, y, x0 + w, y + cardH, Ui.dpf(8), pCard);
 
@@ -652,7 +1082,7 @@ final class SettingsScreen extends Screen {
             for (int i = 0; i < lineN; i++)
                 c.drawText(Ui.cut(lines[i], tBody, textW), textX,
                         y + Ui.dpf(15 + i * 15), tBody);
-            y += cardH + Ui.dpf(5);
+            y += cardH + Ui.dpf(4);
         }
     }
 
@@ -661,7 +1091,7 @@ final class SettingsScreen extends Screen {
         layout();
         if (focusIdx < 0 || focusIdx >= focusables.size()) return;
         Item it = items.get(focusables.get(focusIdx));
-        float H = getHeight();
+        float H = effH();
         float top = it.y - scroll, bottom = top + Ui.dpf(ROW_H);
         if (top < listTop()) scroll -= (listTop() - top);
         if (bottom > H - Ui.dpf(24)) scroll += (bottom - (H - Ui.dpf(24)));
@@ -682,10 +1112,15 @@ final class SettingsScreen extends Screen {
                     sel = detailIndex;
                     break;
                 case M_UA:
-                    act.hideUaInline();
-                    mode = M_MAIN;
-                    build();
-                    sel = 0;
+                    // V10.44：输入状态先退回按钮焦点，再按一次才返回上级
+                    return handleUaInlineKey(KeyEvent.KEYCODE_BACK, e);
+                case M_CAT:
+                    // 移动模式下返回 = 取消移动（不保存）；否则回设置主列表
+                    if (catMoveMode) catMoveMode = false;
+                    else { mode = M_MAIN; build(); }
+                    break;
+                case M_FILE:
+                    fileUp();
                     break;
                 default: mode = M_MAIN; build(); break;
             }
@@ -699,6 +1134,75 @@ final class SettingsScreen extends Screen {
             invalidate(); return true;
         }
         if (mode == M_UA) return handleUaInlineKey(keyCode, e);
+        // V10.43：分组管理——长按确定移动 / 确定改名 / 菜单隐藏 / 底部恢复默认
+        if (mode == M_CAT) {
+            int n = Channels.ALL_GROUPS.size();
+            if (catMoveMode) {
+                if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    int dir = keyCode == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1;
+                    int j = sel + dir;
+                    if (sel >= 0 && sel < catMoveList.size() && j >= 0 && j < catMoveList.size()) {
+                        String tmp = catMoveList.get(sel);
+                        catMoveList.set(sel, catMoveList.get(j));
+                        catMoveList.set(j, tmp);
+                        sel = j;
+                    }
+                    invalidate();
+                    return true;
+                }
+                if (isConfirm(keyCode)) {
+                    if (e != null && e.getRepeatCount() > 0) return true;
+                    ChannelEdit.setCatOrder(catMoveList);
+                    catMoveMode = false;
+                    act.reloadChannelsFromCache();
+                    if (sel > Math.max(0, Channels.ALL_GROUPS.size() - 1)) {
+                        sel = Math.max(0, Channels.ALL_GROUPS.size() - 1);
+                    }
+                    toast("分组顺序已保存");
+                    invalidate();
+                    return true;
+                }
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) sel = Math.max(0, sel - 1);
+            else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) sel = Math.min(n, sel + 1);
+            else if (keyCode == KeyEvent.KEYCODE_MENU) {
+                if (e != null && e.getRepeatCount() > 0) return true;
+                if (sel < n) toggleCatHide(Channels.ALL_GROUPS.get(sel));
+            } else if (isConfirm(keyCode)) {
+                if (e != null && e.getRepeatCount() > 0) {
+                    // 长按确认 → 进入移动模式（取消挂起的改名）
+                    cancelPendingRename();
+                    if (sel < n) startCatMove();
+                } else if (sel >= n) {
+                    cancelPendingRename();
+                    resetCatEdits();
+                } else if (sel < n) {
+                    // 短按：挂起改名，松键时立即执行；若持续按住出现重复事件则改为移动分组
+                    pendingRenameSel = sel;
+                    pendingRenameName = Channels.ALL_GROUPS.get(sel);
+                    uiH.removeCallbacks(renameTask);
+                    uiH.postDelayed(renameTask, 900L);
+                }
+            } else {
+                cancelPendingRename();
+            }
+            invalidate(); return true;
+        }
+        if (mode == M_FILE) {
+            int n = fileEntries.size();
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                if (fileSel > 0) fileSel--;
+                invalidate();
+            } else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (fileSel < Math.max(0, n - 1)) fileSel++;
+                invalidate();
+            } else if (isConfirm(keyCode)) {
+                if (e != null && e.getRepeatCount() > 0) return true;
+                if (fileSel >= 0 && fileSel < n) onFileEntryPicked(fileEntries.get(fileSel));
+            }
+            invalidate(); return true;
+        }
         if (mode == M_KEYS || mode == M_ADV) {
             if (mode == M_KEYS) return true;
             int n = mode == M_ADV ? 3 : 1;
@@ -716,13 +1220,18 @@ final class SettingsScreen extends Screen {
         if (mode == M_EPG || mode == M_PL) {
             boolean epg = mode == M_EPG;
             int n = sourceCount(epg);
+            // V10.44：底部按钮增加「更新所有EPG / 更新所有播放列表」
+            int maxSel = epg ? n + 1 : n + 2;
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP) sel = Math.max(0, sel - 1);
-            else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) sel = Math.min(n, sel + 1);
+            else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) sel = Math.min(maxSel, sel + 1);
             else if (isConfirm(keyCode)) {
                 // V10.29：点源进详情页；添加仍是直接表单
                 if (sel < n) {
                     detailEpg = epg; detailIndex = sel; sel = 0; mode = M_SRC_DETAIL;
-                } else addSource(epg);
+                } else if (sel == n) addSource(epg);
+                else if (epg) act.updateAllEpg();
+                else if (sel == n + 1) act.pickLocalPlaylist();     // V10.43：本地导入
+                else act.updateAllPlaylists();                      // V10.44：更新所有播放列表
             }
             invalidate(); return true;
         }
@@ -759,7 +1268,7 @@ final class SettingsScreen extends Screen {
         if (epg) {
             activateEpgValidated(i);
         } else {
-            Sources.plSel(i);
+            Sources.setActiveOnly(i);
             toast("正在切换播放列表…");
             act.applyPlaylistChange();
             invalidate();
@@ -801,7 +1310,7 @@ final class SettingsScreen extends Screen {
                     List<Sources.Playlist> l = Sources.playlists();
                     l.add(new Sources.Playlist(name, url, false));
                     Sources.savePlaylists(l);
-                    Sources.plSel(l.size() - 1);
+                    Sources.setActiveOnly(l.size() - 1);
                     act.applyPlaylistChange();
                 }
                 toast("已添加并生效"); invalidate();
@@ -815,7 +1324,7 @@ final class SettingsScreen extends Screen {
         final int i = detailIndex;
         final boolean epg = detailEpg;
         switch (which) {
-            case 0:  // 生效 / 重载
+            case 0:  // 生效（V10.43：恢复单选生效，砍掉多列表共存）
                 activateSource(epg, i);
                 break;
             case 1:  // 编辑详细信息
@@ -827,8 +1336,8 @@ final class SettingsScreen extends Screen {
                 break;
             case 2:  // EPG=重新拉取 / 播放列表=管理 EPG
                 if (epg) {
-                    EpgRepo.clear(); act.refreshEpg();
-                    toast("正在重新拉取节目单…");
+                    EpgRepo.gc();
+                    act.updateCurrentEpg();
                 } else {
                     // UHF「管理 EPG」语义：跳到电视指南管理页
                     mode = M_EPG; sel = Sources.epgSel();
@@ -924,20 +1433,27 @@ final class SettingsScreen extends Screen {
             case A_COLOR: Prefs.colorful(!Prefs.colorful()); break;
             case A_KEYSOUND: Prefs.keySound(!Prefs.keySound()); toast(Prefs.keySound() ? "按键音已开启" : "按键音已关闭"); break;
             case A_DEBUG: Prefs.debug(!Prefs.debug()); Diag.uiEnabled = Prefs.debug(); toast(Prefs.debug() ? "调试信息已开启" : "调试信息已关闭"); break;
-            case A_SOFT: Prefs.softDecode(!Prefs.softDecode()); toast("软解内核" + (Prefs.softDecode() ? "已开启" : "已关闭") + " · 重启生效"); break;
+            case A_SOFT:
+                int nextCore = Prefs.playerCore() == Prefs.CORE_IJK ? Prefs.CORE_SYSTEM : Prefs.CORE_IJK;
+                Prefs.playerCore(nextCore);
+                toast(nextCore == Prefs.CORE_IJK ? "IJK FFmpeg 内核 · 仅官方频道" : "系统 VideoView 内核 · 兼容");
+                act.reconnect();   // 立即应用到当前频道，无需重启
+                break;
             case A_QUALITY: act.cycleQuality(); break;
             case A_LINE: act.openLinePickerFromSettings(); break;
-            case A_REFRESH: EpgRepo.gc(); act.refreshEpg(); toast("正在重新拉取节目单…"); break;
+            case A_REFRESH: EpgRepo.gc(); act.updateCurrentEpg(); break;
             case A_RECONNECT: act.reconnect(); toast("正在重新连接…"); break;
             case A_CLEAR: act.clearCache(); break;
             case A_EPG_MANAGE: sel = Sources.epgSel(); mode = M_EPG; break;
             case A_PL_MANAGE: sel = Sources.plSel(); mode = M_PL; break;
+            case A_PL_REFRESH: act.updateCurrentPlaylist(); break;
             case A_UA:
                 sel = 0; mode = M_UA;
                 act.showUaInline(Sources.globalUa());
                 break;
             case A_ADV: sel = 0; mode = M_ADV; break;
             case A_KEYS: mode = M_KEYS; break;
+            case A_CAT: sel = 0; mode = M_CAT; break;
             case A_VERSION: toast("CCTV Live V" + appVersion()); break;
             default: break;
         }

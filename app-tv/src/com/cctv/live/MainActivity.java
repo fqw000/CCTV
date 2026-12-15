@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.util.DisplayMetrics;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -21,7 +22,10 @@ import android.widget.VideoView;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * CCTV Live V10 —— UHF 风格 Android TV 直播。
@@ -36,9 +40,13 @@ public class MainActivity extends Activity {
 
     private FrameLayout root;
     private VideoView video;
-    /** V10.13：IjkPlayer 软解播放器（仅降级 H5E 时启用），与 video 二选一。 */
+    /** V10.38：IJK 通用播放器内核（第三方 m3u8 直连 + 官方 H5E 软解容错），与 video 二选一。 */
     private SoftPlayer soft;
+    /** 播放器内核：false=系统 VideoView，true=IJK FFmpeg。 */
     private boolean softMode = false;
+    /** V10.38：当前第三方是否走直连 m3u8；直连失败的频道 key 记入 fallbackDirectKey，换台自然失效。 */
+    private boolean thirdDirect = false;
+    private String fallbackDirectKey = null;
     private HomeScreen home;
     private ChannelScreen chScreen;
     private GuideScreen guide;
@@ -132,19 +140,20 @@ public class MainActivity extends Activity {
         playing = Math.max(0, Math.min(Prefs.lastChannel(), Channels.ALL.size() - 1));
         if (startKey != null && startKey.length() > 0) playing = Channels.indexOf(startKey);
         devSrc = getIntent() == null ? null : getIntent().getStringExtra("src");
-        // V10.13：软解开关（设置页）。--es soft 1 可强制开启用于调试。
-        softMode = Prefs.softDecode();
+        // V10.38：播放器内核（设置页可选）。--es soft 1 可强制 IJK 内核用于调试。
+        softMode = Prefs.playerCore() == Prefs.CORE_IJK;
         if (getIntent() != null && "1".equals(getIntent().getStringExtra("soft"))) {
             softMode = true;
         }
-        if (softMode) Diag.step("IJK 软解模式已开启");
+        if (softMode) Diag.step("IJK FFmpeg 通用内核已开启");
 
         buildUi();
         showScreen(S_HOME);
         startProxy();
         ui.post(clockTick);
+        ui.postDelayed(playWatchdog, 1500);
         appStartAt = System.currentTimeMillis();
-        Prefs.homeFocus(0);   // 新会话无历史：首页焦点回到最左「进入直播」
+        Prefs.homeFocus(1);   // 新会话无历史：首页焦点回到「进入直播」（V10.43 首页 5 按钮：搜索在左）
         // 播放列表异步联网解析：成功后整体替换频道表，并把在播频道按 key 重新定位。
         final String wantedKey = currentKey();
         PlaylistRepo.reload(new PlaylistRepo.Cb() {
@@ -167,8 +176,12 @@ public class MainActivity extends Activity {
         video = new VideoView(this);
         video.setFocusable(false);
         video.setFocusableInTouchMode(false);
-        video.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // V10.41：VideoView 会按视频宽高比缩小自身（如 4:3 → 1350x1080），
+        // FrameLayout 默认把子视图贴左上角 → 右侧黑屏/不居中。加 gravity=CENTER 让其居中。
+        FrameLayout.LayoutParams vlp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        vlp.gravity = Gravity.CENTER;
+        video.setLayoutParams(vlp);
         video.setOnPreparedListener(new android.media.MediaPlayer.OnPreparedListener() {
             public void onPrepared(android.media.MediaPlayer mp) {
                 // 出画 Diagnostics：能走到这里说明 demux + 解码器都已就绪
@@ -198,6 +211,16 @@ public class MainActivity extends Activity {
                 Diag.fail("播放器错误 what=" + what + " extra=" + extra
                         + "（第 " + playErr + " 次，已推 " + (Diag.bytes / 1024) + "KB）", null);
                 overlay.invalidate();
+                // V10.40：第三方直连现在走 VideoView/LibVLC，直连失败必须在这里回退本地代理，
+                // 否则会一直重试失败直连（原回退逻辑只在 IJK 的 onError 里）。
+                if (thirdDirect) {
+                    onDirectFailed();
+                    playErr = 0;
+                    ui.postDelayed(new Runnable() {
+                        public void run() { if (!isFinishing()) reconnect(); }
+                    }, 600);
+                    return true;
+                }
                 // 前两次静默重连（偶发的 CDN 抖动），之后停在错误提示上，
                 // 免得 5 秒一轮的重连风暴把日志刷满、用户也看不到原因。
                 if (playErr <= 2) {
@@ -233,6 +256,16 @@ public class MainActivity extends Activity {
                     Diag.fail("IJK 播放器错误 what=" + what + " extra=" + extra
                             + "（第 " + playErr + " 次）", null);
                     overlay.invalidate();
+                    // V10.38：第三方直连首次失败 → 记入回退表并重连（改走本地代理），
+                    // 不再重试直连，避免两套线路来回震荡。
+                    if (thirdDirect) {
+                        onDirectFailed();
+                        playErr = 0;
+                        ui.postDelayed(new Runnable() {
+                            public void run() { if (!isFinishing()) reconnect(); }
+                        }, 600);
+                        return;
+                    }
                     // V10.15：失败时立即弹出并常驻错误层，盖住冻结的旧帧
                     bumpOverlay();
                     if (playErr <= 2) {
@@ -312,15 +345,18 @@ public class MainActivity extends Activity {
         root.addView(controlHud);
 
         // V10.31：页内 UA 输入框。位置由 SettingsScreen 按当前面板几何设置。
-        uaEditBgNormal = Ui.round(0xFF2C2C2E, 0xFF3A3A3C);
-        uaEditBgFocus = Ui.round(0xFF3A3A3C, Ui.ACCENT);
+        // V10.44：去掉 EditText 自带圆角描边（原来与 Canvas 画的外框重叠成一大一小两个框），
+        // 背景留空由卡片统一绘制，焦点框也只用 Canvas 的单层描边。
+        uaEditBgNormal = null;
+        uaEditBgFocus = null;
         uaInlineEdit = new EditText(this);
         uaInlineEdit.setTextColor(Color.WHITE);
         uaInlineEdit.setHintTextColor(0xFF6E6E73);
         uaInlineEdit.setTextSize(12f);
         uaInlineEdit.setSingleLine(true);
-        uaInlineEdit.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(12), Ui.dp(8));
-        uaInlineEdit.setBackground(uaEditBgNormal);
+        uaInlineEdit.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        uaInlineEdit.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
+        uaInlineEdit.setBackground(null);
         uaInlineEdit.setVisibility(View.GONE);
         root.addView(uaInlineEdit, new FrameLayout.LayoutParams(0, 0));
 
@@ -343,6 +379,47 @@ public class MainActivity extends Activity {
         audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
 
         setContentView(root);
+        installImeWatcher();
+    }
+
+    /**
+     * V10.44：全局监听软键盘高度。系统 adjustResize 生效时窗口自身会缩小；
+     * 若键盘以悬浮方式弹出（窗口未缩小），则把输入面板/设置面板整体上移，收起后恢复。
+     */
+    private int imeInsetPx = 0;
+
+    private void installImeWatcher() {
+        root.getViewTreeObserver().addOnGlobalLayoutListener(
+                new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+            public void onGlobalLayout() {
+                measureImeInset();
+            }
+        });
+    }
+
+    private void measureImeInset() {
+        android.graphics.Rect r = new android.graphics.Rect();
+        getWindow().getDecorView().getWindowVisibleDisplayFrame(r);
+        int decorH = getWindow().getDecorView().getHeight();
+        int diff = decorH - r.bottom;
+        // 排除底部导航栏等常驻遮挡（键盘通常占屏高 1/6 以上）
+        int inset = diff > decorH / 6 ? diff : 0;
+        if (Math.abs(inset - imeInsetPx) < 2) return;
+        imeInsetPx = inset;
+        if (inputScreen != null) inputScreen.setImeInset(inset);
+        if (settings != null) settings.setImeInset(inset);
+    }
+
+    private final Runnable imePoke = new Runnable() {
+        public void run() { measureImeInset(); }
+    };
+
+    /** V10.44：输入法弹出/收起后主动多次测量（悬浮键盘不触发窗口重排时也能生效）。 */
+    void pokeIme() {
+        ui.post(imePoke);
+        ui.postDelayed(imePoke, 150);
+        ui.postDelayed(imePoke, 350);
+        ui.postDelayed(imePoke, 700);
     }
 
     private void addScreen(Screen s) {
@@ -363,6 +440,15 @@ public class MainActivity extends Activity {
 
     /* ==================== 页面切换 ==================== */
 
+    private boolean pendingSearch = false;
+
+    /** V10.43：首页「搜索」按钮 → 进入频道页并直接聚焦搜索胶囊、弹出输入框。 */
+    void showChannelSearch() {
+        if (playerMode) return;
+        pendingSearch = true;
+        showScreen(S_CH);
+    }
+
     void showScreen(int s) {
         if (playerMode) return;
         if (s == screen && screenView().hasFocus()) return;
@@ -377,7 +463,10 @@ public class MainActivity extends Activity {
         Screen v = screenView();
         v.setVisibility(View.VISIBLE);
         if (s == S_HOME) home.onEnter(Prefs.homeFocus());
-        if (s == S_CH) chScreen.onEnterScreen();
+        if (s == S_CH) {
+            if (pendingSearch) { pendingSearch = false; chScreen.onEnterSearch(); }
+            else chScreen.onEnterScreen();
+        }
         if (s == S_GUIDE) guide.onEnterScreen();
         if (s == S_SET) settings.onEnterScreen();
         v.requestFocus();
@@ -409,7 +498,6 @@ public class MainActivity extends Activity {
         uaInlineEdit.setVisibility(View.VISIBLE);
         // V10.31：只显示焦点样式，不抢焦点、不弹软键盘；
         // 否则遥控器 BACK/方向键会被输入法抢占，无法到达下方按钮。
-        uaInlineEdit.setBackground(uaEditBgFocus);
     }
 
     void layoutUaInline(float x, float y, float w, float h) {
@@ -432,19 +520,22 @@ public class MainActivity extends Activity {
     /** showIme=true 仅在用户明确在当前值上按确定时调用。 */
     void focusUaInline(boolean on, boolean showIme) {
         if (uaInlineEdit == null) return;
-        uaInlineEdit.setBackground(on ? uaEditBgFocus : uaEditBgNormal);
         InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
         if (on) {
             uaInlineEdit.setFocusable(true);
             uaInlineEdit.setFocusableInTouchMode(true);
             uaInlineEdit.requestFocus();
-            if (showIme && im != null) im.showSoftInput(uaInlineEdit, InputMethodManager.SHOW_IMPLICIT);
+            if (showIme && im != null) {
+                im.showSoftInput(uaInlineEdit, InputMethodManager.SHOW_IMPLICIT);
+                pokeIme();
+            }
         } else {
             if (im != null) im.hideSoftInputFromWindow(uaInlineEdit.getWindowToken(), 0);
             uaInlineEdit.clearFocus();
             uaInlineEdit.setFocusable(false);
             uaInlineEdit.setFocusableInTouchMode(false);
             if (settings != null) settings.requestFocus();
+            pokeIme();
         }
     }
 
@@ -463,6 +554,7 @@ public class MainActivity extends Activity {
         InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
         if (im != null) im.hideSoftInputFromWindow(uaInlineEdit.getWindowToken(), 0);
         uaInlineEdit.setVisibility(View.GONE);
+        pokeIme();
     }
 
     /* ==================== 播放 ==================== */
@@ -518,9 +610,9 @@ public class MainActivity extends Activity {
             toast("回看暂不可用");
             return;
         }
-        // 回看仅官方频道有意义（BK/官方 H5E timeshift），自定义源无 timeshift 地址
+        // V10.42：第三方频道支持 catchup-source 回看（模板生成地址，LibVLC 直连）
         if (PlaylistRepo.custom(ch.key)) {
-            toast("自定义频道不支持回看");
+            playReplayCustom(ch, startSec, endSec);
             return;
         }
         playing = Channels.indexOf(ch.key);
@@ -533,6 +625,33 @@ public class MainActivity extends Activity {
         streamKey = ch.key;
         String url = proxy.replayUrl(ch.key, Prefs.quality(), startSec, endSec);
         restartPlayer(Uri.parse(url), ch.key);
+        if (playerMode) { overlay.show(); bumpOverlay(); }
+        toast("回看 " + ch.name);
+    }
+
+    /** V10.42：第三方 catchup 回看——按 catchup-source 模板生成地址，交给 LibVLC 直连播放。 */
+    void playReplayCustom(Channels.Ch ch, long startSec, long endSec) {
+        if (ch == null) return;
+        if (ch.catchup.length() == 0) {
+            toast("该第三方源未提供回看地址（catchup）");
+            return;
+        }
+        String url = Catchup.build(ch.catchup, startSec, endSec);
+        if (url.length() == 0) {
+            toast("该源回看模板无法展开");
+            return;
+        }
+        playing = Channels.indexOf(ch.key);
+        Prefs.lastKey(ch.key);
+        playErr = 0;
+        Diag.reset();
+        PlayInfo.set("回看线路获取中…", "", false);
+        prefetchAround(playing);
+        proxy.cancelActive();
+        streamKey = ch.key;
+        thirdDirect = true;
+        restartPlayer(Uri.parse(url), ch.key, PlaylistRepo.headersOf(ch.key), true);
+        PlayInfo.set("第三方回看 · LibVLC", "", false);
         if (playerMode) { overlay.show(); bumpOverlay(); }
         toast("回看 " + ch.name);
     }
@@ -553,7 +672,25 @@ public class MainActivity extends Activity {
         String key = Channels.ALL.get(idx).key;
         Prefs.lastKey(key);
         streamKey = key;
-        restartPlayer(Uri.parse(proxy.streamUrl(key, Prefs.quality())), key);
+        // V10.40 内核分流（修正 V10.38 的错误方向）：
+        //   官方频道 → 本地代理 BK/H5E（解密在 Java 层），解码内核随用户选择（VideoView/IJK）。
+        //   第三方频道 → 系统 VideoView（底层 LibVLC）直连 m3u8，全格式+音频+时间戳/SAR
+        //                由 LibVLC 统一处理，不受内核选择影响。本机 IJK 缺 AC3/EAC3 解码器
+        //                且音频输出无声，不能当第三方内核。
+        boolean custom = PlaylistRepo.custom(key);
+        String directUrl = custom ? PlaylistRepo.urlOf(key) : null;
+        boolean fallback = key.equals(fallbackDirectKey);   // 该频道直连失败过 → 走代理兜底
+        if (!fallback && custom && directUrl != null && directUrl.length() > 0) {
+            thirdDirect = true;
+            String hdr = PlaylistRepo.headersOf(key);
+            Diag.step("第三方直连 LibVLC：" + key);
+            restartPlayer(Uri.parse(directUrl), key, hdr, true);
+            PlayInfo.set("第三方直连 · LibVLC", "", false);
+        } else {
+            thirdDirect = false;
+            // 官方频道走代理（按内核选解码）；第三方直连失败回退也走代理，但强制 VideoView。
+            restartPlayer(Uri.parse(proxy.streamUrl(key, Prefs.quality())), key);
+        }
         if (playerMode) {
             overlay.show();
             bumpOverlay();
@@ -571,6 +708,15 @@ public class MainActivity extends Activity {
      * （150ms，肉眼无感），并用 streamKey 守卫，期间又切台就作废这次重设。
      */
     private void restartPlayer(final Uri uri, final String key) {
+        restartPlayer(uri, key, null, false);
+    }
+
+    /**
+     * V10.38：重载支持第三方直连。headerSpec 为 null 时用 IJK 默认 UA；
+     * direct=true 表示走 FFmpeg HLS 全功能直连（第三方 m3u8），否则是本地代理 TS。
+     */
+    private void restartPlayer(final Uri uri, final String key,
+                               final String headerSpec, final boolean direct) {
         buffering = true;
         ui.removeCallbacks(bufPoll);
         bufTries = 0;
@@ -579,8 +725,13 @@ public class MainActivity extends Activity {
         ui.postDelayed(new Runnable() {
             public void run() {
                 if (!key.equals(streamKey)) return;
+                // V10.40：第三方频道（直连或回退代理）一律用系统 VideoView/LibVLC。
+                // 本机 IJK 缺 AC3/EAC3 音轨解码且 AudioTrack 无声，不能承载第三方。
+                // 只有官方频道才按用户内核选择（VideoView 硬解 / IJK 软解容错）。
+                boolean third = PlaylistRepo.custom(key);
+                boolean useIjk = !third && softMode && soft != null;
                 try {
-                    if (softMode && soft != null) {
+                    if (useIjk) {
                         video.setVisibility(View.GONE);
                         soft.setVisibility(View.VISIBLE);
                         soft.setDataSource(uri.toString());
@@ -588,7 +739,12 @@ public class MainActivity extends Activity {
                     } else {
                         soft.setVisibility(View.GONE);
                         video.setVisibility(View.VISIBLE);
-                        video.setVideoURI(uri);
+                        // 第三方直连：把播放列表 UA/Referer 注入系统播放器。
+                        if (direct && headerSpec != null && headerSpec.length() > 0) {
+                            video.setVideoURI(uri, parseHeaderMap(headerSpec));
+                        } else {
+                            video.setVideoURI(uri);
+                        }
                         video.start();
                     }
                 } catch (Throwable t) {
@@ -600,8 +756,73 @@ public class MainActivity extends Activity {
         ui.postDelayed(bufPoll, 500);
     }
 
+    /** V10.38：第三方直连失败 → 该频道回退本地代理 streamDirect，下次重连/换台不再直连。 */
+    private void onDirectFailed() {
+        if (!thirdDirect || streamKey == null) return;
+        thirdDirect = false;
+        // V10.42：同台多线路 —— 先切下一条线路重试；全部失效才回退本地代理
+        int cnt = PlaylistRepo.lineCount(streamKey);
+        int cur = PlaylistRepo.lineSel(streamKey);
+        if (cur + 1 < cnt) {
+            PlaylistRepo.lineSel(streamKey, cur + 1);
+            fallbackDirectKey = null;
+            Diag.step("第三方直连失败，切换线路 " + (cur + 2) + "/" + cnt + "：" + streamKey);
+            toast("直连失败 · 切换线路 " + (cur + 2) + "/" + cnt);
+            return;
+        }
+        fallbackDirectKey = streamKey;
+        Diag.step("第三方直连失败，回退本地代理：" + streamKey);
+        toast("第三方直连失败 · 已自动回退代理线路");
+    }
+
+    /**
+     * V10.40：把 headerSpec（"User-Agent: xxx|Referer: yyy|K: V"）解析成 VideoView 需要的 Map。
+     * 与 PlaylistRepo.buildHeaders / SoftPlayer.parseHeaders 同样的格式约定。
+     * 默认给一个普通 UA，避免 MiPlayer 用 stagefright UA 被部分源拒绝。
+     */
+    private static Map<String, String> parseHeaderMap(String spec) {
+        Map<String, String> m = new HashMap<String, String>();
+        m.put("User-Agent", "Mozilla/5.0 (Linux; Android 6.0)");
+        if (spec != null && spec.length() > 0) {
+            String[] parts = spec.split("\\|");
+            for (String s : parts) {
+                int c = s.indexOf(':');
+                if (c > 0) {
+                    String k = s.substring(0, c).trim();
+                    String v = s.substring(c + 1).trim();
+                    if (k.length() > 0 && v.length() > 0) m.put(k, v);
+                }
+            }
+        }
+        return m;
+    }
+
     private int bufTries = 0;
     private int playErr = 0;
+
+    /**
+     * V10.41：播放看守。bufPoll 在缓冲结束（开始播放）后即停止调度，
+     * 之后播放器若偶发一次 onError/写 Diag.err（其实仍在播），错误层就再没人清，
+     * 于是"画面正常却一直挂信号中断"。这里每秒检查：真正在播就清掉残留 err。
+     */
+    private final Runnable playWatchdog = new Runnable() {
+        public void run() {
+            try {
+                if (streamKey != null && !buffering && Diag.err != null && Diag.err.length() > 0) {
+                    boolean useIjkNow = !PlaylistRepo.custom(currentKey()) && softMode && soft != null;
+                    boolean playing = useIjkNow
+                            ? (soft != null && soft.isPlaying() && soft.position() > 0)
+                            : (video != null && video.isPlaying() && video.getCurrentPosition() > 0);
+                    if (playing) {
+                        Diag.clearTransientErr();
+                        Diag.err = "";
+                        overlay.invalidate();
+                    }
+                }
+            } catch (Throwable ignore) {}
+            ui.postDelayed(this, 1000);
+        }
+    };
 
     private final Runnable bufPoll = new Runnable() {
         public void run() {
@@ -617,13 +838,20 @@ public class MainActivity extends Activity {
                 overlay.invalidate();
                 return;
             }
-            boolean playingNow = (softMode && soft != null)
+            // V10.40：第三方频道实际用 VideoView（即使 softMode=true 也不影响），
+            // 必须按"当前频道实际内核"判断，否则直连时 soft.isPlaying() 恒 false → 误报信号中断。
+            boolean useIjkNow = !PlaylistRepo.custom(currentKey()) && softMode && soft != null;
+            boolean playingNow = useIjkNow
                     ? soft.isPlaying() && soft.position() > 0
                     : video.isPlaying() && video.getCurrentPosition() > 0;
             if (playingNow) {
                 buffering = false;
                 playErr = 0;
-                if (Diag.segs > 0) Diag.err = "";
+                // V10.39：播放器已在播 = 取流成功，无条件清除残留错误。
+                // 原判断 `if (Diag.segs > 0)` 在第三方直连时永远不成立（直连不经过代理，
+                // segs 恒 0），导致"画面正常却一直挂 6 秒无数据/信号中断提示"。
+                Diag.clearTransientErr();
+                Diag.err = "";
                 overlay.invalidate();
                 return;
             }
@@ -647,8 +875,12 @@ public class MainActivity extends Activity {
     boolean isBuffering() { return buffering; }
 
     void reconnect() {
+        // V10.38：从 Prefs 同步内核设置（设置页切换只改了 Prefs，内存值可能过期）。
+        // so 加载失败时强制系统内核，避免 IJK 不可用还去用它。
+        softMode = (Prefs.playerCore() == Prefs.CORE_IJK) && soft != null;
+        // 两个播放器都停：切内核时避免旧内核残留音频。
         try { video.stopPlayback(); } catch (Throwable ignore) {}
-        if (softMode && soft != null) try { soft.stop(); } catch (Throwable ignore) {}
+        if (soft != null) try { soft.stop(); } catch (Throwable ignore) {}
         playCurrent();
     }
 
@@ -856,6 +1088,11 @@ public class MainActivity extends Activity {
 
     /** 信息键 / 点击清晰度标签：选择档位，变更则重新取流。 */
     private void openQualityPicker() {
+        // V10.42：清晰度只作用于内置官方频道（BK/VDN 取流档位）
+        if (PlaylistRepo.custom(currentKey())) {
+            toast("第三方清晰度由播放源决定，不参与清晰度设置");
+            return;
+        }
         sheetMode = 2;
         String[] labels = Prefs.QUALITY_LABELS;
         int cur = 0;
@@ -879,6 +1116,11 @@ public class MainActivity extends Activity {
 
     /** 点击线路标签：选择播放线路（BK优先H5E兜底 / 仅官网），变更则重新取流。 */
     private void openLinePicker() {
+        // V10.42：第三方频道不参与 BK/H5E，改为选择它自己的线路（同台多 URL 聚合）
+        if (PlaylistRepo.custom(currentKey())) {
+            openThirdLinePicker();
+            return;
+        }
         sheetMode = 3;
         final String[] labels = {"BK 优先 · H5E 兜底（推荐）", "仅官网 H5E"};
         int cur = Prefs.lineMode();
@@ -893,6 +1135,31 @@ public class MainActivity extends Activity {
                     if (settings != null) settings.invalidate();   // V10.28：显示同步更新
                     reconnect();
                 }
+            }
+            public void onCancel() { closeListSheet(); }
+        });
+    }
+
+    /** V10.42：第三方频道的线路选择（同台聚合的多条 URL）。 */
+    private void openThirdLinePicker() {
+        final String key = currentKey();
+        final int n = PlaylistRepo.lineCount(key);
+        if (n <= 1) {
+            toast("该频道只有一条线路（第三方直连 · LibVLC）");
+            return;
+        }
+        String[] labels = new String[n];
+        for (int i = 0; i < n; i++) labels[i] = "线路 " + (i + 1) + (i == 0 ? "（主）" : "");
+        int cur = PlaylistRepo.lineSel(key);
+        sheetMode = 3;
+        listSheetOpen = true;
+        listSheet.show("第三方线路", labels, cur, new ListSheet.Cb() {
+            public void onPick(int index) {
+                closeListSheet();
+                PlaylistRepo.lineSel(key, index);
+                fallbackDirectKey = null;
+                toast("线路 → " + (index + 1) + "/" + n);
+                reconnect();
             }
             public void onCancel() { closeListSheet(); }
         });
@@ -957,17 +1224,19 @@ public class MainActivity extends Activity {
                 launchExternalPlayer();
                 break;
             case ControlHud.A_HW:
-                if (soft == null) { toast("软解内核不可用，已使用系统硬解"); break; }
+                if (soft == null) { toast("IJK 内核不可用，保持系统内核"); break; }
                 softMode = false;
-                Prefs.softDecode(false);
-                toast("已切换硬件解码");
+                Prefs.playerCore(Prefs.CORE_SYSTEM);
+                fallbackDirectKey = null;   // 切内核后重新尝试最优线路
+                toast("已切换系统内核 · 仅影响官方频道解码");
                 reconnect();
                 break;
             case ControlHud.A_SW:
-                if (soft == null) { toast("软解内核不可用"); break; }
+                if (soft == null) { toast("IJK 内核不可用"); break; }
                 softMode = true;
-                Prefs.softDecode(true);
-                toast("已切换软解码");
+                Prefs.playerCore(Prefs.CORE_IJK);
+                fallbackDirectKey = null;
+                toast("已切换 IJK 内核 · 仅影响官方频道（第三方固定 LibVLC 直连）");
                 reconnect();
                 break;
             case ControlHud.A_FRAME:
@@ -994,7 +1263,9 @@ public class MainActivity extends Activity {
                 "频道 · " + ch.name,
                 "线路 · " + (PlayInfo.line == null ? "-" : PlayInfo.line),
                 "分辨率 · " + (PlayInfo.quality == null ? "-" : PlayInfo.quality),
-                "解码 · " + (softMode ? "IJK 软解" : "系统硬解"),
+                "内核 · " + (PlaylistRepo.custom(ch.key)
+                        ? (thirdDirect ? "系统 LibVLC · 第三方直连" : "系统 LibVLC · 代理回退")
+                        : (softMode ? "IJK FFmpeg · 官方软解" : "系统 VideoView · 官方硬解")),
                 "已推送 · " + (Diag.bytes / 1024) + " KB / " + Diag.segs + " 片",
                 "播放列表 · " + (PlaylistRepo.custom(ch.key) ? "自定义" : "内置官方")
         };
@@ -1053,9 +1324,107 @@ public class MainActivity extends Activity {
         }
     }
 
+    /* ==================== V10.43：本地播放列表导入 ==================== */
+
+    private static final int REQ_STORAGE = 7002;
+
+    /**
+     * 从本地文件导入播放列表（V10.43）：
+     * 系统文件选择器在电视上会丢焦点、遥控不可用，改为应用内文件浏览器；
+     * 读取共享存储前请求 READ_EXTERNAL_STORAGE（targetSdk 23 旧版存储模型）。
+     */
+    void pickLocalPlaylist() {
+        if (settings == null) return;
+        if (android.os.Build.VERSION.SDK_INT >= 23
+                && checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_STORAGE);
+            return;
+        }
+        settings.openLocalFilePicker();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_STORAGE) {
+            if (grantResults != null && grantResults.length > 0
+                    && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                if (settings != null) settings.openLocalFilePicker();
+            } else {
+                toast("未授权读取存储，无法浏览本地文件");
+            }
+        }
+    }
+
+    /**
+     * 由应用内文件浏览器调用：校验扩展名与内容，复制到应用私有目录并生效。
+     * 返回 null 表示已接受（异步加载中），否则返回错误文案。
+     */
+    String importLocalPlaylist(java.io.File src) {
+        try {
+            if (src == null || !src.isFile()) return "文件不存在";
+            String lower = src.getName().toLowerCase();
+            if (!(lower.endsWith(".m3u") || lower.endsWith(".m3u8") || lower.endsWith(".txt"))) {
+                return "仅支持 m3u / m3u8 / txt 播放列表文件";
+            }
+            long len = src.length();
+            if (len <= 0) return "文件为空";
+            if (len > 20L * 1024 * 1024) return "文件过大（超过 20MB）";
+
+            java.io.FileInputStream in = new java.io.FileInputStream(src);
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            try {
+                while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            } finally { try { in.close(); } catch (Throwable ignore) {} }
+            byte[] data = bo.toByteArray();
+
+            String body = new String(data, "UTF-8");
+            List<Channels.Ch> parsed = PlaylistRepo.parse(body);
+            if (parsed.isEmpty()) {
+                // 常见中文源是 GBK/GB18030 编码，UTF-8 解析不到频道时再试一次
+                String alt = new String(data, "GB18030");
+                parsed = PlaylistRepo.parse(alt);
+                if (!parsed.isEmpty()) body = alt;
+            }
+            if (parsed.isEmpty()) {
+                return "文件内容不是有效的播放列表（未发现 #EXTINF 频道）";
+            }
+
+            // 归一化为 UTF-8 存入应用目录，后续加载不依赖外部文件与权限
+            java.io.File f = new java.io.File(getFilesDir(), "local_" + System.currentTimeMillis() + ".m3u");
+            java.io.FileOutputStream out = new java.io.FileOutputStream(f);
+            try {
+                out.write(body.getBytes("UTF-8"));
+            } finally { try { out.close(); } catch (Throwable ignore) {} }
+
+            String name = src.getName();
+            int dot = name.lastIndexOf('.');
+            if (dot > 0) name = name.substring(0, dot);
+            if (name.trim().length() == 0) name = "本地播放列表";
+            List<Sources.Playlist> l = Sources.playlists();
+            l.add(new Sources.Playlist(name, "file://" + f.getAbsolutePath(), false));
+            Sources.savePlaylists(l);
+            Sources.setActiveOnly(l.size() - 1);
+            toast("已导入本地播放列表 · 正在加载");
+            applyPlaylistChange();
+            return null;
+        } catch (Throwable t) {
+            return "导入失败：" + t.getClass().getSimpleName();
+        }
+    }
+
     /** 供设置页调用：弹出文本输入面板（带类型校验）。 */
     void promptInput(String title, String initial, String validateType, InputScreen.Cb cb) {
         inputScreen.open(title, initial, validateType, cb);
+    }
+
+    /** V10.44：可自定义主按钮文案（如搜索页显示「搜索」）。 */
+    void promptInput(String title, String initial, String validateType, String okLabel,
+                     InputScreen.Cb cb) {
+        inputScreen.open(title, initial, validateType, okLabel, cb);
     }
 
     /** 名称 + URL 合并输入面板。 */
@@ -1118,11 +1487,36 @@ public class MainActivity extends Activity {
 
     /** 循环切换清晰度并重连当前频道（播放界面信息键 / 设置页调用）。 */
     void cycleQuality() {
+        // V10.42：清晰度只作用于内置官方频道取流（BK/VDN），第三方直连档位由源决定
+        if (PlaylistRepo.custom(currentKey())) {
+            toast("第三方清晰度由播放源决定，不参与清晰度设置");
+            return;
+        }
         String q = Prefs.nextQuality();
         toast("清晰度 → " + Prefs.qualityLabel());
         if (playerMode) reconnect();
         if (settings != null) settings.invalidate();
         if (overlay != null) overlay.invalidate();
+    }
+
+    /** V10.42：分类/频道改名与隐藏后，仅用缓存重建频道表（不发网络请求）。 */
+    void reloadChannelsFromCache() {
+        String wantKey = currentKey();
+        PlaylistRepo.reapply();
+        if (Channels.ALL.isEmpty()) return;
+        int idx = Channels.indexOf(wantKey);
+        boolean present = idx >= 0 && idx < Channels.ALL.size()
+                && Channels.ALL.get(idx).key.equals(wantKey);
+        if (!present) idx = 0;
+        playing = Math.min(idx, Math.max(0, Channels.ALL.size() - 1));
+        String key = Channels.ALL.get(playing).key;
+        streamKey = key;
+        Prefs.lastKey(key);
+        if (chScreen != null) chScreen.onEnterScreen();
+        if (guide != null) guide.onEnterScreen();
+        if (home != null) home.invalidate();
+        if (settings != null) settings.invalidate();
+        if (!present) reconnect();     // 当前频道被隐藏/不见了 → 换台重连
     }
 
     /** 设置页切换播放列表后立即生效。 */
@@ -1155,6 +1549,12 @@ public class MainActivity extends Activity {
                 if (!silent) {
                     toast(custom ? "播放列表已生效 · " + count + " 路" : "已使用内置官方频道");
                 }
+                // V10.42：播放列表自带 EPG（#EXTM3U url-tvg / #EXT-X-TV-URL）自动绑定后刷新节目单
+                String bound = PlaylistRepo.takeBoundEpg();
+                if (bound.length() > 0) {
+                    toast("已绑定列表自带 EPG · " + bound);
+                    refreshEpg();
+                }
             }
         });
     }
@@ -1181,6 +1581,100 @@ public class MainActivity extends Activity {
                 chScreen.invalidate();
             }
         }, 1200);
+    }
+
+    /* ==================== V10.44：节目单 / 播放列表（校验后覆盖，杜绝负更新） ==================== */
+
+    /** 设置页「更新当前节目单」：只更新当前生效的 EPG 源，下载并校验有效后才覆盖缓存。 */
+    void updateCurrentEpg() {
+        toast("正在更新当前节目单…");
+        EpgRepo.refreshCurrent(new EpgRepo.RefreshCb() {
+            public void onDone(boolean ok, String message) {
+                if (ok) {
+                    toast("当前节目单已更新 · " + message);
+                    if (guide != null) guide.invalidate();
+                    if (chScreen != null) chScreen.invalidate();
+                    if (home != null) home.invalidate();
+                } else {
+                    toast("当前节目单更新失败：" + message + "，已保留原有数据");
+                }
+                if (settings != null) settings.invalidate();
+            }
+        });
+    }
+
+    /** 管理电视指南「更新所有EPG」：逐个下载全部 EPG 源，成功才覆盖各自的本地缓存。 */
+    void updateAllEpg() {
+        toast("正在更新所有 EPG 源…");
+        EpgRepo.refreshAll(new EpgRepo.RefreshCb() {
+            public void onDone(boolean ok, String message) {
+                toast(message);
+                if (ok) {
+                    if (guide != null) guide.invalidate();
+                    if (chScreen != null) chScreen.invalidate();
+                    if (home != null) home.invalidate();
+                }
+                if (settings != null) settings.invalidate();
+            }
+        });
+    }
+
+    /** 设置页「更新当前播放列表」：重新下载当前列表，解析出有效频道后才覆盖缓存。 */
+    void updateCurrentPlaylist() {
+        final String wantedKey = currentKey();
+        toast("正在更新当前播放列表…");
+        PlaylistRepo.refreshCurrent(new PlaylistRepo.Cb() {
+            public void onDone(boolean custom, int count, String error) {
+                if (error != null) {
+                    toast(error.startsWith("内置") ? error
+                            : "播放列表更新失败：" + error + "，已保留现有列表");
+                    return;
+                }
+                int idx = Channels.indexOf(wantedKey);
+                boolean present = idx >= 0 && idx < Channels.ALL.size()
+                        && Channels.ALL.get(idx).key.equals(wantedKey);
+                if (!present) idx = 0;
+                playing = idx;
+                String key = Channels.ALL.get(idx).key;
+                Prefs.lastKey(key);
+                streamKey = key;
+                if (chScreen != null) chScreen.onEnterScreen();
+                if (guide != null) guide.onEnterScreen();
+                if (home != null) home.invalidate();
+                if (settings != null) settings.invalidate();
+                playErr = 0; Diag.reset(); reconnect();
+                toast("播放列表已更新 · " + count + " 路");
+                String bound = PlaylistRepo.takeBoundEpg();
+                if (bound.length() > 0) {
+                    toast("已绑定列表自带 EPG · " + bound);
+                    refreshEpg();
+                }
+            }
+        });
+    }
+
+    /** 管理播放列表「更新所有播放列表」：逐个下载，失败保留原缓存；仅当前列表变化时重连。 */
+    void updateAllPlaylists() {
+        toast("正在更新所有播放列表…");
+        PlaylistRepo.refreshAll(new PlaylistRepo.AllCb() {
+            public void onDone(int ok, int fail, boolean currentUpdated, String error) {
+                if (error != null) { toast(error); return; }
+                StringBuilder sb = new StringBuilder();
+                if (ok == 0) {
+                    sb.append("全部 ").append(fail).append(" 个播放列表更新失败（已保留原数据）");
+                } else {
+                    sb.append("已更新 ").append(ok).append(" 个播放列表");
+                    if (fail > 0) sb.append("，失败 ").append(fail).append(" 个（已保留原数据）");
+                }
+                toast(sb.toString());
+                if (ok > 0) {
+                    reloadChannelsFromCache();
+                    if (currentUpdated) {
+                        playErr = 0; Diag.reset(); reconnect();
+                    }
+                }
+            }
+        });
     }
 
     /* ==================== 全局按键 ==================== */
@@ -1217,8 +1711,15 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        if (e.getAction() == KeyEvent.ACTION_UP) {
+            // V10.44：设置分组管理里短按“确定”在松键时立即改名（长按则已转为移动模式）
+            if (screen == S_SET && settings != null) settings.onKeyUp(e.getKeyCode());
+            return super.dispatchKeyEvent(e);
+        }
         if (e.getAction() != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(e);
         int c = e.getKeyCode();
+        // V10.43：任何页面都不使用长按菜单键（长按会被系统抢占为快捷设置），屏蔽重复事件
+        if (c == KeyEvent.KEYCODE_MENU && e.getRepeatCount() > 0) return true;
         maybeKeySound(c);
 
         if (c == KeyEvent.KEYCODE_BACK) return handleBack();

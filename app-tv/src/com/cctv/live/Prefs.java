@@ -61,7 +61,15 @@ final class Prefs {
     static boolean preview() { return sp.getBoolean("preview", true); }
     static void preview(boolean v) { sp.edit().putBoolean("preview", v).apply(); }
 
-    static boolean softDecode() { return sp.getBoolean("softdec", false); }
+    /* ===== V10.38：播放器内核（复用 softdec 键，避免旧设置丢失） =====
+     * CORE_SYSTEM = 系统 VideoView（兼容模式：官方走本地代理 BK/H5E，第三方走本地代理 streamDirect）
+     * CORE_IJK    = IJK FFmpeg 通用内核（推荐：官方仍走本地代理 BK/H5E，第三方直连 m3u8，
+     *               FFmpeg 全功能处理分片衔接/时间戳/宽高比，根治卡顿、音画不同步、画面不居中） */
+    static final int CORE_SYSTEM = 0, CORE_IJK = 1;
+    static int playerCore() { return softDecode() ? CORE_IJK : CORE_SYSTEM; }
+    static void playerCore(int v) { softDecode(v == CORE_IJK); }
+    /** 默认 IJK 通用内核（softdec 缺省 true）。官方频道仍走本地代理 BK/H5E，不受影响。 */
+    static boolean softDecode() { return sp.getBoolean("softdec", true); }
     static void softDecode(boolean v) { sp.edit().putBoolean("softdec", v).apply(); }
 
     static boolean colorful() { return sp.getBoolean("colorful", true); }
@@ -111,9 +119,22 @@ final class Prefs {
         if (i >= 0 && i < Channels.ALL.size()) lastKey(Channels.ALL.get(i).key);
     }
 
-    /** 首页焦点记忆：无历史时=0（进入直播），否则原路返回到离开时的按钮。 */
-    static int homeFocus() { return sp.getInt("home_focus", 0); }
-    static void homeFocus(int i) { sp.edit().putInt("home_focus", i).apply(); }
+    /**
+     * 首页焦点记忆：V10.43 首页新增「搜索」按钮（位于「进入直播」左侧），
+     * 旧版索引 0..3 整体右移一位；无历史时仍落在「进入直播」（索引 1）。
+     */
+    static int homeFocus() {
+        if (!sp.getBoolean("home_focus_v2", false)) {
+            int old = sp.getInt("home_focus", 0);
+            int ni = Math.max(0, Math.min(4, old + 1));
+            sp.edit().putInt("home_focus", ni).putBoolean("home_focus_v2", true).apply();
+            return ni;
+        }
+        return Math.max(0, Math.min(4, sp.getInt("home_focus", 1)));
+    }
+    static void homeFocus(int i) {
+        sp.edit().putInt("home_focus", i).putBoolean("home_focus_v2", true).apply();
+    }
 
     /* ==================== 收藏（按频道 key 存，兼容播放列表切换） ==================== */
 
@@ -163,5 +184,15 @@ final class Prefs {
     /** 清除应用内缓存数据（EPG/播放列表缓存由各自模块处理）。 */
     static void clearUiCache() {
         sp.edit().remove("last_key").apply();
+    }
+
+    /* V10.42：通用字符串存取，供 ChannelEdit 等覆盖层使用。 */
+    static String str(String key, String def) {
+        String v = sp.getString(key, def);
+        return v == null ? def : v;
+    }
+
+    static void put(String key, String v) {
+        sp.edit().putString(key, v == null ? "" : v).apply();
     }
 }

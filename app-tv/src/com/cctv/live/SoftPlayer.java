@@ -43,6 +43,8 @@ final class SoftPlayer extends FrameLayout {
     // 否则解码器报 `NULL native_window`：音频正常、画面停在上一帧。
     private boolean surfaceBound = false;
     private String pendingUrl = null;
+    private String pendingHeaderSpec = null;
+    private boolean pendingDirect = false;
     private boolean startWhenReady = false;
 
     SoftPlayer(Context c) {
@@ -56,11 +58,15 @@ final class SoftPlayer extends FrameLayout {
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", 0);
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-handle-resolution-change", 0);
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "opensles", 0);
+        // V10.39：显式音频输出。IJK 默认 AudioTrack 在 MiTV4A 上流类型/音量被 ROM
+        // 判成静音 → 有画面无声音。走 STREAM_MUSIC 并置满音量，与 VideoView/系统音量一致。
+        player.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC);
+        player.setVolume(1.0f, 1.0f);
         // NativeWindow 输出（不引入 GL 依赖，API23 稳）
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "overlay-format", 842225234); // SDL_FCC__VTB
-        // 本地回环低延迟起播
-        player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "analyzeduration", 1);
-        player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "probesize", 65536);
+        // V10.41：探测参数（与 applyOptions 一致，见该处注释）
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "analyzeduration", 300000);
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "probesize", 500000);
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "framedrop", 1);
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "min-frames", 2);
 
@@ -133,9 +139,11 @@ final class SoftPlayer extends FrameLayout {
         surfaceBound = false; // surfaceChanged 时重新 setDisplay，确保 native window 有效
         if (!bindSurface() || pendingUrl == null) return;
         String url = pendingUrl;
+        String hs = pendingHeaderSpec;
         pendingUrl = null;
+        pendingHeaderSpec = null;
         try {
-            doSetDataSource(url);
+            doSetDataSource(url, parseHeaders(hs));
             if (startWhenReady) {
                 startWhenReady = false;
                 try { player.start(); } catch (Throwable ignore) {}
@@ -145,23 +153,72 @@ final class SoftPlayer extends FrameLayout {
         }
     }
 
-    private void doSetDataSource(String url) throws Exception {
-        Map<String, String> headers = new HashMap<String, String>();
-        headers.put("User-Agent", "IjkPlayer");
+    /** V10.38：按取流方式配置 IJK。
+     *  direct=true  = 第三方直连 m3u8：FFmpeg HLS demux + 硬解优先，正确处理分片衔接、
+     *                  PCR/DTS 时间戳与 SAR 宽高比（根治卡顿、音画不同步、画面不居中）。
+     *  direct=false = 官方本地代理明文 TS：保持软解容错，容忍 H5E 解密残留坏宏块。 */
+    private void applyOptions(boolean direct) {
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", direct ? 1 : 0);
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", direct ? 1 : 0);
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-handle-resolution-change", direct ? 1 : 0);
+        // V10.41：探测参数必须足够大！之前代理模式用 analyzeduration=1/probesize=65536，
+        // ffmpeg 读不出音频流参数（日志 Audio: aac, 0 channels）→ 音频轨没建起来 →
+        // 画面正常但完全无声（setVolume 治不了这种无声）。实测 probesize>=262144 才能
+        // 正确识别 1080p TS 的 AAC 44.1k/2ch。两种模式统一给足探测量（1MB/1s）。
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "analyzeduration", 300000);
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "probesize", 500000);
+        // V10.39：reset 后音量会被 IJK 复位，每次 setDataSource 前重置音量与流类型。
+        player.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC);
+        player.setVolume(1.0f, 1.0f);
+        Diag.log("IJK " + (direct ? "直连模式（FFmpeg HLS 全功能 + 硬解）" : "代理模式（软解容错）"));
+    }
+
+    /** headerSpec 形如 "User-Agent: xxx|Referer: yyy|K: V"，与 PlaylistRepo.buildHeaders 一致。 */
+    private static Map<String, String> parseHeaders(String spec) {
+        Map<String, String> m = new HashMap<String, String>();
+        m.put("User-Agent", "IjkPlayer");
+        if (spec != null && spec.length() > 0) {
+            String[] parts = spec.split("\\|");
+            for (String s : parts) {
+                int c = s.indexOf(':');
+                if (c > 0) {
+                    String k = s.substring(0, c).trim();
+                    String v = s.substring(c + 1).trim();
+                    if (k.length() > 0 && v.length() > 0) m.put(k, v);
+                }
+            }
+        }
+        return m;
+    }
+
+    private void doSetDataSource(String url, Map<String, String> headers) throws Exception {
         player.setDataSource(url, headers);
         player.prepareAsync();
     }
 
+    private void doSetDataSource(String url) throws Exception {
+        doSetDataSource(url, parseHeaders(null));
+    }
+
     void setDataSource(String url) throws Exception {
+        setDataSource(url, null, false);
+    }
+
+    /** V10.38：headerSpec 可为空；direct=true 表示第三方 m3u8 直连，交给 FFmpeg 全功能处理。 */
+    void setDataSource(String url, String headerSpec, boolean direct) throws Exception {
         dataSource = url;
+        applyOptions(direct);
         prepared = false;
         if (!bindSurface()) {
             pendingUrl = url;
-            Diag.log("IJK 数据源已排队，等待 Surface 就绪");
+            pendingHeaderSpec = headerSpec;
+            pendingDirect = direct;
+            Diag.log("IJK 数据源已排队，等待 Surface 就绪" + (direct ? "（直连）" : ""));
             return;
         }
         pendingUrl = null;
-        doSetDataSource(url);
+        pendingHeaderSpec = null;
+        doSetDataSource(url, parseHeaders(headerSpec));
     }
 
     void start() {
@@ -169,8 +226,10 @@ final class SoftPlayer extends FrameLayout {
             startWhenReady = true;
             if (!bindSurface()) return; // onSurfaceReady() 会接着启动
             String url = pendingUrl;
+            String hs = pendingHeaderSpec;
             pendingUrl = null;
-            try { doSetDataSource(url); } catch (Throwable t) { Diag.fail("IJK 启动", t); return; }
+            pendingHeaderSpec = null;
+            try { doSetDataSource(url, parseHeaders(hs)); } catch (Throwable t) { Diag.fail("IJK 启动", t); return; }
         }
         startWhenReady = false;
         bindSurface(); // 再确认一次：reset 后 native window 可能已被置空
@@ -187,6 +246,8 @@ final class SoftPlayer extends FrameLayout {
         // ijkmp_reset() 内部会释放 native window，下次 setDataSource 必须重新绑定
         surfaceBound = false;
         pendingUrl = null;
+        pendingHeaderSpec = null;
+        pendingDirect = false;
         startWhenReady = false;
         prepared = false;
     }

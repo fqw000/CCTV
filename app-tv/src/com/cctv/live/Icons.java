@@ -16,7 +16,7 @@ final class Icons {
             SHIELD = 18, BULB = 19, PALETTE = 20, SOUND = 21, SIGNAL = 22, QUALITY = 23,
             CHIP = 24, LINK = 25, STORAGE = 26, HELP = 27, TAG = 28, USER = 29,
             KEY = 30, CLOCK = 31, CHECKCIRCLE = 32, LIST = 33, FLAG = 34,
-            TRASH2 = 35, EPG = 36, RADIO = 37;
+            TRASH2 = 35, EPG = 36, RADIO = 37, SEARCH = 38;
 
     private static final Path P = new Path();
     private static final RectF R = new RectF();
@@ -390,6 +390,11 @@ final class Icons {
                 c.drawArc(R, 210, 120, false, st);
                 R.set(cx - 5 * s, cy - 1 * s, cx + 5 * s, cy + 9 * s);
                 c.drawArc(R, 210, 120, false, st);
+                break;
+            }
+            case SEARCH: {
+                c.drawCircle(cx - 2.4f * s, cy - 2.4f * s, 6.2f * s, st);
+                c.drawLine(cx + 2.3f * s, cy + 2.3f * s, cx + 8.4f * s, cy + 8.4f * s, st);
                 break;
             }
             default:

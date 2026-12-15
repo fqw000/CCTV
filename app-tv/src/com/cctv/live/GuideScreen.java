@@ -319,18 +319,21 @@ final class GuideScreen extends Screen {
                 if (count > 0 && focusProg < count - 1) { focusProg++; ensureVisible(); invalidate(); return true; }
                 return true;
             case KeyEvent.KEYCODE_DPAD_UP:
-                if (focusRow > 0) {
+                // V10.44：顶部继续上移 → 滚动到最后一行；底部继续下移 → 回到第一行
+                if (!Channels.ALL.isEmpty()) {
                     long mid = focusTime();
-                    focusRow--;
+                    if (focusRow > 0) focusRow--;
+                    else focusRow = Channels.ALL.size() - 1;
                     focusProg = progIndexAt(focusRow, mid);
                     ensureVisible();
                     invalidate();
                 }
                 return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                if (focusRow < Channels.ALL.size() - 1) {
+                if (!Channels.ALL.isEmpty()) {
                     long mid = focusTime();
-                    focusRow++;
+                    if (focusRow < Channels.ALL.size() - 1) focusRow++;
+                    else focusRow = 0;
                     focusProg = progIndexAt(focusRow, mid);
                     ensureVisible();
                     invalidate();
@@ -343,7 +346,12 @@ final class GuideScreen extends Screen {
                 // V10.33：已结束的官方节目 → 回看；正在播出/未来 → 直播。
                 // 回看窗口约 7~13 天，超出时服务端 404，由取流层报错提示。
                 EpgRepo.Program focused = (l != null && focusProg < l.size()) ? l.get(focusProg) : null;
-                if (focused != null && focused.end <= now() && !PlaylistRepo.custom(ch.key)) {
+                boolean ended = focused != null && focused.end <= now();
+                // V10.42：官方频道走 BK/VDN 时移；第三方频道按 M3U catchup-source 模板回看
+                if (ended && PlaylistRepo.custom(ch.key)) {
+                    if (ch.catchup.length() > 0) act.playReplayCustom(ch, focused.start, focused.end);
+                    else act.toast("该第三方源未提供回看（catchup）");
+                } else if (ended) {
                     act.playReplay(ch, focused.start, focused.end);
                 } else {
                     act.playChannel(ch);

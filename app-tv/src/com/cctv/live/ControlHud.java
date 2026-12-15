@@ -22,7 +22,7 @@ final class ControlHud extends Screen {
 
     private static final String[] LABEL = {
             "频道列表", "线路", "分辨率", "媒体信息",
-            "外部播放器", "硬件解码", "软解码", "自适应帧率", "直播进度"
+            "外部播放器", "系统内核", "IJK内核", "自适应帧率", "直播进度"
     };
     private static final int COLS = 4;
 
@@ -62,11 +62,20 @@ final class ControlHud extends Screen {
     String valueOf(int i) {
         switch (i) {
             case A_LINE:
+                // V10.40：第三方频道固定 LibVLC 直连，不走 BK/H5E，显示真实状态避免误导。
+                MainActivity a = (MainActivity) getContext();
+                if (PlaylistRepo.custom(a.currentKey())) {
+                    int ln = PlaylistRepo.lineCount(a.currentKey());
+                    if (ln > 1) {
+                        return "第三方线路 " + (PlaylistRepo.lineSel(a.currentKey()) + 1) + "/" + ln;
+                    }
+                    return "第三方直连 · LibVLC";
+                }
                 String[] lines = {"BK 优先 · H5E 兜底", "仅官网 H5E"};
                 return lines[Prefs.lineMode()];
             case A_QUALITY: return Prefs.qualityLabel();
-            case A_HW: return !Prefs.softDecode() ? "当前使用" : "点击启用";
-            case A_SW: return Prefs.softDecode() ? "当前使用" : "点击启用";
+            case A_HW: return Prefs.playerCore() == Prefs.CORE_SYSTEM ? "官方·使用中" : "官方·点击切换";
+            case A_SW: return Prefs.playerCore() == Prefs.CORE_IJK ? "官方·使用中" : "官方·点击切换";
             case A_FRAME: return Prefs.adaptiveFrame() ? "已开启" : "已关闭";
             default: return "";
         }

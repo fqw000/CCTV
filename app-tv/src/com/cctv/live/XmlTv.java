@@ -205,7 +205,8 @@ final class XmlTv {
         return false;
     }
 
-    /** 台名归一化：去括号内容、去清晰度标记，再按 norm 去符号转小写。 */
+    /** 台名归一化：去括号内容、去清晰度标记，再按 norm 去符号转小写。
+     *  V10.42：补「CCTV-5+ → cctv5plus」「中央1台 → cctv1」「XX频道/直播/测试/备用」等杂乱源写法。 */
     static String matchKey(String s) {
         if (s == null) return "";
         String v = s;
@@ -215,7 +216,10 @@ final class XmlTv {
              .replaceAll("【[^】]*】", " ")
              .replaceAll("［[^］]*］", " ");
         v = v.replaceAll("(?i)\\b(4k|8k|uhd|fhd|1080p|720p|576p|480p|360p|hd|sd)\\b", " ");
-        v = v.replaceAll("高清|超清|蓝光|标清", " ");
+        v = v.replaceAll("高清|超清|蓝光|标清|原画", " ");
+        v = v.replace("+", " plus ").replace("＋", " plus ");
+        v = v.replace("中央电视台", "cctv").replace("中央", "cctv");
+        v = v.replaceAll("(频道|直播|测试|备用|剧场|台)$", " ");
         return norm(v);
     }
 

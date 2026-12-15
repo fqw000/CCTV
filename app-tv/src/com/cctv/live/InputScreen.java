@@ -28,6 +28,7 @@ final class InputScreen extends FrameLayout {
     interface Cb2 { void onDone(String name, String url); void onCancel(); }
 
     private final LinearLayout panel;
+    private final LinearLayout field1Row;
     private final TextView titleView, label1, label2, errView;
     private final EditText field1, field2;
     private final TextView ok;
@@ -40,6 +41,8 @@ final class InputScreen extends FrameLayout {
     private boolean urlField = false;
     private boolean nameRequired = true;
     private int focus = 0;   // 字段索引 0/1，==字段数 时为主按钮
+    /** V10.44：软键盘遮挡时弹窗整体上移的偏移量（px）。 */
+    private int imeInset = 0;
 
     InputScreen(MainActivity a) {
         super(a);
@@ -87,12 +90,28 @@ final class InputScreen extends FrameLayout {
         divider.setBackgroundColor(0x20FFFFFF);
         addRow(divider, 1, 0, Ui.dp(18), 0, Ui.dp(18));
 
-        // 字段标签（灰小字）+ 输入框，垂直流式
+        // 字段标签（灰小字）+ 输入框；V10.43：单字段模式输入框与「确定」合并到同一行，按钮在右侧
         label1 = makeLabel(a);
         addRow(label1, Ui.dp(18), Ui.dp(10), Ui.dp(18), 0, Ui.dp(18));
         bgField1 = fieldBg();
         field1 = makeField(a, bgField1);
-        addRow(field1, Ui.dp(40), Ui.dp(3), Ui.dp(18), 0, Ui.dp(18));
+        field1Row = new LinearLayout(a);
+        field1Row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams f1p = new LinearLayout.LayoutParams(0, Ui.dp(40), 1f);
+        field1Row.addView(field1, f1p);
+        bgOk = buttonBg(false);
+        ok = new TextView(a);
+        ok.setText("保存");
+        ok.setTextColor(Color.WHITE);
+        ok.setBackground(bgOk);
+        ok.setGravity(Gravity.CENTER);
+        ok.setTextSize(14f);
+        ok.setClickable(true);
+        ok.setOnClickListener(new OnClickListener() { public void onClick(View v) { done(); } });
+        LinearLayout.LayoutParams okInline = new LinearLayout.LayoutParams(Ui.dp(96), Ui.dp(40));
+        okInline.leftMargin = Ui.dp(8);
+        field1Row.addView(ok, okInline);
+        addRow(field1Row, Ui.dp(40), Ui.dp(3), Ui.dp(18), 0, Ui.dp(18));
 
         label2 = makeLabel(a);
         addRow(label2, Ui.dp(18), Ui.dp(10), Ui.dp(18), 0, Ui.dp(18));
@@ -106,21 +125,31 @@ final class InputScreen extends FrameLayout {
         errView.setPadding(0, Ui.dp(2), 0, Ui.dp(2));
         addRow(errView, Ui.dp(18), Ui.dp(4), Ui.dp(18), 0, Ui.dp(18));
 
-        // V10.31：底部主按钮缩小并居中，不再左右满铺。
-        bgOk = buttonBg(false);
-        ok = new TextView(a);
-        ok.setText("保存");
-        ok.setTextColor(Color.WHITE);
-        ok.setBackground(bgOk);
-        ok.setGravity(Gravity.CENTER);
-        ok.setTextSize(14f);
-        ok.setClickable(true);
-        addCenteredRow(ok, Ui.dp(150), Ui.dp(40), Ui.dp(10), Ui.dp(16));
-        ok.setOnClickListener(new OnClickListener() { public void onClick(View v) { done(); } });
-
         field1.setOnEditorActionListener(actionListener);
         field2.setOnEditorActionListener(actionListener);
         applyFocus();
+    }
+
+    /** 把“确定/保存”按钮挂到输入框右侧（单字段模式）。 */
+    private void attachOkInline() {
+        detachOk();
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(Ui.dp(96), Ui.dp(40));
+        p.leftMargin = Ui.dp(8);
+        field1Row.addView(ok, p);
+    }
+
+    /** 把“确定/保存”按钮放到面板底部居中（双字段模式）。 */
+    private void attachOkBottom() {
+        detachOk();
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(Ui.dp(150), Ui.dp(40));
+        p.gravity = Gravity.CENTER_HORIZONTAL;
+        p.topMargin = Ui.dp(10); p.bottomMargin = Ui.dp(16);
+        panel.addView(ok, p);
+    }
+
+    private void detachOk() {
+        View parent = (View) ok.getParent();
+        if (parent instanceof LinearLayout) ((LinearLayout) parent).removeView(ok);
     }
 
     /** 以 LinearLayout 规则添加一行（上/左/下/右 margin 单位 dp）。 */
@@ -187,8 +216,38 @@ final class InputScreen extends FrameLayout {
         }
     };
 
+    /** V10.44：软键盘弹出时把整个面板上移，避免遮挡输入框；收起后恢复。 */
+    void setImeInset(int px) {
+        if (px < 0) px = 0;
+        if (px == imeInset) return;
+        imeInset = px;
+        applyImeShift();
+    }
+
+    private void applyImeShift() {
+        if (panel == null) return;
+        if (imeInset <= 0) { panel.setTranslationY(0f); return; }
+        float targetBottom = getHeight() - imeInset - Ui.dpf(14);
+        float shift = panel.getBottom() - targetBottom;
+        if (shift < 0) shift = 0;
+        float maxShift = Math.max(0f, panel.getTop() - Ui.dpf(8));
+        if (shift > maxShift) shift = maxShift;
+        panel.setTranslationY(-shift);
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        super.onLayout(changed, l, t, r, b);
+        applyImeShift();
+    }
+
     /** 单字段模式（兼容旧调用）。validateType: name / url / ua / text / key */
     void open(String t, String initial, String validateType, Cb callback) {
+        open(t, initial, validateType, null, callback);
+    }
+
+    /** V10.44：可自定义主按钮文案（如搜索页显示「搜索」）。 */
+    void open(String t, String initial, String validateType, String okLabel, Cb callback) {
         pairMode = false;
         cb = callback; cb2 = null;
         setupCommon(t, validateType);
@@ -201,7 +260,8 @@ final class InputScreen extends FrameLayout {
         field1.setHint(hintFor(validateType));
         field1.setText(initial == null ? "" : initial);
         field1.setSelection(field1.length());
-        ok.setText("确定");
+        ok.setText(okLabel == null || okLabel.length() == 0 ? "确定" : okLabel);
+        attachOkInline();
         urlField = "url".equals(validateType);
         nameRequired = !"ua".equals(validateType) && !"key".equals(validateType)
                 && !"text".equals(validateType);
@@ -228,6 +288,7 @@ final class InputScreen extends FrameLayout {
         field2.setText(uInit == null ? "https://" : uInit);
         field1.setSelection(field1.length());
         ok.setText("保存");
+        attachOkBottom();
         urlField = true;
         nameRequired = true;
         focus = 0;
@@ -237,7 +298,7 @@ final class InputScreen extends FrameLayout {
 
     private static String hintFor(String type) {
         if ("url".equals(type)) return "i.e. https://example.com/list.m3u8";
-        if ("ua".equals(type)) return "i.e. Mozilla/5.0 ...";
+        if ("ua".equals(type)) return "i.e. VLC/3.0.18 LibVLC/3.0.18";
         return "请输入";
     }
 
@@ -252,11 +313,22 @@ final class InputScreen extends FrameLayout {
         field1.postDelayed(new Runnable() {
             public void run() {
                 if (focus == 0) field1.requestFocus();
-                InputMethodManager im = (InputMethodManager) getContext()
-                        .getSystemService(Context.INPUT_METHOD_SERVICE);
-                if (im != null) im.showSoftInput(field1, InputMethodManager.SHOW_IMPLICIT);
+                showIme(focus == 0 ? field1 : field2);
             }
         }, 120L);
+    }
+
+    /** V10.44：显式弹出软键盘（进入输入状态）。 */
+    private void showIme(EditText f) {
+        if (f == null) return;
+        InputMethodManager im = (InputMethodManager) getContext()
+                .getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (im != null) im.showSoftInput(f, InputMethodManager.SHOW_IMPLICIT);
+        pokeIme();
+    }
+
+    private void pokeIme() {
+        if (getContext() instanceof MainActivity) ((MainActivity) getContext()).pokeIme();
     }
 
     private int fieldCount() { return pairMode ? 2 : 1; }
@@ -270,7 +342,15 @@ final class InputScreen extends FrameLayout {
         boolean onBtn = focus == max;
         bgOk.setColor(onBtn ? Ui.ACCENT : 0xFF3A3A3C);
         ok.setTextColor(onBtn ? 0xFF0A0A0B : Color.WHITE);
-        if (onBtn) hideIme();
+        if (onBtn) {
+            hideIme();
+            // 焦点在按钮时不再让输入框持有焦点，避免字母键误输入
+            field1.clearFocus();
+            field2.clearFocus();
+        } else {
+            EditText f = focus == 0 ? field1 : field2;
+            if (f.getVisibility() == View.VISIBLE) f.requestFocus();
+        }
     }
 
     private void setFieldFocus(GradientDrawable d, boolean on) {
@@ -282,6 +362,7 @@ final class InputScreen extends FrameLayout {
         InputMethodManager im = (InputMethodManager) getContext()
                 .getSystemService(Context.INPUT_METHOD_SERVICE);
         if (im != null) im.hideSoftInputFromWindow(field1.getWindowToken(), 0);
+        pokeIme();
     }
 
     /** 校验：返回 null 表示通过，否则返回错误文案。 */
@@ -334,33 +415,90 @@ final class InputScreen extends FrameLayout {
     }
 
     /**
-     * 遥控器按键：UP/DOWN 在字段与按钮间移动焦点；LEFT/RIGHT 在字段内交给输入法移动光标；
-     * 在按钮上 LEFT/RIGHT 无操作。CENTER 在字段时下移到按钮，在按钮时提交。
+     * 遥控器按键（V10.44 交互修正）：
+     *  - 字段上按确定：进入输入状态（弹出软键盘，光标可在字段内左右移动）；
+     *  - 同一行输入框+按钮：光标到最右继续右移 → 焦点跳到右侧按钮；按钮上左键回输入框；
+     *  - 返回键：先结束输入状态（收起键盘、焦点移到按钮），再按才关闭弹窗；
+     *  - 双字段模式：上下键在字段与底部按钮间移动。
      * 返回 true 表示已消费（Activity 不再交给输入法）。
      */
     boolean handleKey(int keyCode, KeyEvent e) {
         int max = fieldCount();
+        EditText cur = focus == 0 ? field1 : (pairMode && focus == 1 ? field2 : null);
         switch (keyCode) {
-            case KeyEvent.KEYCODE_BACK:
+            case KeyEvent.KEYCODE_BACK: {
+                if (focus < max) {
+                    // 先结束输入状态：收起软键盘并把焦点移到确定/保存按钮
+                    focus = max;
+                    applyFocus();
+                    return true;
+                }
                 Cb saved = cb; Cb2 saved2 = cb2;
                 close();
                 if (saved != null) saved.onCancel();
                 if (saved2 != null) saved2.onCancel();
                 return true;
+            }
             case KeyEvent.KEYCODE_DPAD_UP:
-                focus = Math.max(0, focus - 1); applyFocus(); return true;
+                if (pairMode) { focus = Math.max(0, focus - 1); applyFocus(); }
+                return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                focus = Math.min(max, focus + 1); applyFocus(); return true;
+                if (pairMode) { focus = Math.min(max, focus + 1); applyFocus(); }
+                return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:
+                if (focus == max) {
+                    // 从按钮回到输入框（不自动弹键盘，方向键可继续移动光标）
+                    focus = max - 1;
+                    EditText f = focus == 0 ? field1 : field2;
+                    f.requestFocus();
+                    applyFocus();
+                    return true;
+                }
+                if (pairMode && focus == 1 && cur != null
+                        && cur.getSelectionStart() <= 0 && cur.getSelectionEnd() <= 0) {
+                    focus = 0;
+                    field1.requestFocus();
+                    applyFocus();
+                    return true;
+                }
+                return false;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                // 焦点在主按钮时消费；在输入框时交给输入法移动光标
                 if (focus == max) return true;
+                if (cur != null) {
+                    int selEnd = cur.getSelectionEnd();
+                    int len = cur.getText().length();
+                    boolean atEnd = selEnd >= len && cur.getSelectionStart() == selEnd;
+                    if (atEnd) {
+                        if (!pairMode) {
+                            // 同一行布局：光标在末尾继续右移 → 焦点到右侧按钮
+                            focus = max;
+                            applyFocus();
+                            return true;
+                        }
+                        if (focus == 0) {
+                            focus = 1;
+                            field2.requestFocus();
+                            applyFocus();
+                            return true;
+                        }
+                        focus = max;
+                        applyFocus();
+                        return true;
+                    }
+                }
                 return false;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                if (focus < max) { focus++; applyFocus(); }
-                else done();
+                if (focus < max) {
+                    // 进入输入状态：弹出软键盘，焦点留在输入框
+                    EditText f = focus == 0 ? field1 : field2;
+                    f.requestFocus();
+                    applyFocus();
+                    showIme(f);
+                } else {
+                    done();
+                }
                 return true;
             default:
                 return false;

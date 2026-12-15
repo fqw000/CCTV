@@ -15,16 +15,9 @@ final class XmltvEpgSource implements EpgSource {
         if (data == null) {
             if (!XmlTv.beginLoad()) return null;
             try {
-                Map<String, String> h = new HashMap<String, String>();
-                h.put("User-Agent", Sources.globalUa());
-                // V10.33：按字节流读取，gzip 魔数(1f 8b)判断，流式解压解析，低内存。
-                byte[] raw = Cctv.httpGetBytes(url, h, 25000);
-                if (raw == null || raw.length < 100) throw new Exception("XMLTV 为空");
-                boolean gz = raw.length >= 2 && (raw[0] & 0xFF) == 0x1F && (raw[1] & 0xFF) == 0x8B;
-                data = XmlTv.parse(new ByteArrayInputStream(raw), gz);
+                // V10.44：下载与解析抽取为 download()，刷新时复用（失败不覆盖旧数据）
+                data = download(src);
                 XmlTv.set(url, d, data);
-                Diag.log("XMLTV " + (gz ? "gzip " : "") + raw.length + "B → "
-                        + data.programs.size() + " 频道");
             } catch (Throwable t) {
                 XmlTv.abortLoad();
                 Diag.log("EPG XMLTV 解析失败: " + t.getClass().getSimpleName()
@@ -40,6 +33,21 @@ final class XmltvEpgSource implements EpgSource {
         if (out == null || out.isEmpty()) return null;
         EpgRepo.save(ch, d, tag, out);
         return out;
+    }
+
+    /** V10.44：完整下载并解析一份 XMLTV（支持 gzip），不做任何缓存写入。 */
+    static XmlTv.Data download(Sources.EpgSource src) throws Exception {
+        String url = Sources.applyRawProxy(src.url);
+        Map<String, String> h = new HashMap<String, String>();
+        h.put("User-Agent", Sources.globalUa());
+        // V10.33：按字节流读取，gzip 魔数(1f 8b)判断，流式解压解析，低内存。
+        byte[] raw = Cctv.httpGetBytes(url, h, 25000);
+        if (raw == null || raw.length < 100) throw new Exception("XMLTV 为空");
+        boolean gz = raw.length >= 2 && (raw[0] & 0xFF) == 0x1F && (raw[1] & 0xFF) == 0x8B;
+        XmlTv.Data data = XmlTv.parse(new ByteArrayInputStream(raw), gz);
+        if (data == null || data.programs.isEmpty()) throw new Exception("XMLTV 未解析到节目");
+        Diag.log("XMLTV " + (gz ? "gzip " : "") + raw.length + "B → " + data.programs.size() + " 频道");
+        return data;
     }
 
     public boolean available(String d, String tag) {

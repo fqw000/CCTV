@@ -6,7 +6,11 @@ import android.content.SharedPreferences;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -16,14 +20,23 @@ import java.util.Set;
 /**
  * 播放列表（m3u）解析与活动频道表。
  *
- * 内置官方频道是默认播放列表；用户指定第三方列表后，解析结果整体替换
+ * 内置官方频道是默认播放列表；用户选择一个第三方列表后，解析结果整体替换
  * Channels.ALL，全应用按同一份频道表工作。自定义频道不走 BK/H5E 取票，
- * 由 LiveProxy 直连 m3u8/TS（可带 ua / referer / 自定义 header）。
+ * 由系统播放器（LibVLC）直连 m3u8/TS（可带 ua / referer / 自定义 header）。
+ *
+ * V10.43：
+ *  - 砍掉多列表共存：恢复单选生效（交互简单，无合并歧义）
+ *  - 分组隐藏真正生效：隐藏分组的频道从「全部」中剔除，剩余频道重新编号
+ *  - 分组排序生效：移动分组后「全部」按新分组顺序重排并重新编号
+ *  - 列表自带 EPG / catchup / 同台多线路聚合保留
  */
 final class PlaylistRepo {
     private PlaylistRepo() {}
 
     interface Cb { void onDone(boolean custom, int count, String error); }
+
+    /** V10.44：更新所有播放列表回调（currentUpdated=当前生效列表是否成功更新）。 */
+    interface AllCb { void onDone(int ok, int fail, boolean currentUpdated, String error); }
 
     private static SharedPreferences sp;
     private static final String PREFIX = "pl_cache_";
@@ -35,24 +48,25 @@ final class PlaylistRepo {
 
     private static final Map<String, String> URLS = new HashMap<String, String>();
     private static final Map<String, String> HEADERS = new HashMap<String, String>();
+    /** 每个频道的当前线路索引（同台多线路）。 */
+    private static final Map<String, Integer> LINE_SEL = new HashMap<String, Integer>();
     private static String activeUrl = "builtin://official";
+    /** 本次加载中新绑定的列表自带 EPG 源名（供上层提示 + 刷新）。 */
+    private static volatile String boundEpg = "";
 
     static void init(Context c) {
         sp = c.getSharedPreferences("cctv_playlists", Context.MODE_PRIVATE);
         Sources.Playlist p = Sources.currentPlaylist();
         activeUrl = p.url == null ? "" : p.url;
         if (!isBuiltin(p)) {
-            List<Channels.Ch> cached = fromCache(activeUrl);
-            if (cached != null && !cached.isEmpty()) apply(cached, p);
+            List<Channels.Ch> cached = fromCache(p.url);
+            if (cached != null && !cached.isEmpty()) applyCustom(p, cached);
         }
     }
 
     static boolean isBuiltin(Sources.Playlist p) {
         if (p == null || p.url == null || p.url.length() == 0) return true;
         // V10.35：判定只看 URL，不看 p.builtin 标记。
-        // Sources 里 IPTVFlow 虽标记 builtin=true（语义=系统预置不可删除），
-        // 但它带真实 m3u URL，必须走第三方解析叠加频道；原实现因 p.builtin=true
-        // 误判为内置，reload 走 resetBuiltin() 只剩 52 路，第三方列表从未真正生效。
         if (p.url.startsWith("builtin:")) return true;
         return false;
     }
@@ -60,93 +74,229 @@ final class PlaylistRepo {
     /** 切列表或启动时调用；异步拉取，回调回主线程由调用方处理。 */
     static void reload(final Cb cb) {
         final Sources.Playlist p = Sources.currentPlaylist();
-        activeUrl = p.url == null ? "" : p.url;
-        URLS.clear(); HEADERS.clear();
+        boundEpg = "";
         if (isBuiltin(p)) {
-            Channels.resetBuiltin();
+            URLS.clear(); HEADERS.clear(); LINE_SEL.clear();
+            activeUrl = p.url == null ? "builtin://official" : p.url;
+            applyBuiltin();
             if (cb != null) cb.onDone(false, Channels.ALL.size(), null);
             return;
         }
-        List<Channels.Ch> cached = fromCache(activeUrl);
+        final String url = p.url;
+        activeUrl = url;
+
+        // 1) 缓存命中 → 立即出表（不阻塞界面）
+        List<Channels.Ch> cached = fromCache(url);
         if (cached != null && !cached.isEmpty()) {
-            apply(cached, p);
+            applyCustom(p, cached);
             if (cb != null) cb.onDone(true, Channels.ALL.size(), null);
         }
-        final String url = Sources.applyRawProxy(activeUrl);
+
+        // 2) 异步刷新（网络或本地文件）
         new Thread(new Runnable() {
             public void run() {
-                String err = null;
                 List<Channels.Ch> parsed = null;
+                String err = null;
+                String bindName = "";
                 try {
-                    Map<String, String> h = new HashMap<String, String>();
-                    h.put("User-Agent", Sources.globalUa());
-                    String body = Cctv.httpGet(url, h, 20000);
-                    if (body == null || body.length() < 32) err = "播放列表为空或不可达";
-                    else parsed = parse(body);
-                    if (parsed != null && parsed.isEmpty()) err = "播放列表无有效频道";
+                    String body = fetchBody(url);
+                    if (body == null || body.length() < 32) {
+                        err = "播放列表为空或不可达";
+                    } else {
+                        parsed = parse(body);
+                        if (parsed.isEmpty()) err = "播放列表无有效频道";
+                        String epg = extractEpgUrl(body);
+                        if (epg.length() > 0) {
+                            String n = Sources.bindPlaylistEpg(epg, p.name);
+                            if (n != null && n.length() > 0) bindName = n;
+                        }
+                    }
                 } catch (Throwable t) {
                     err = t.getClass().getSimpleName()
                             + (t.getMessage() == null ? "" : ": " + t.getMessage());
                 }
-                final List<Channels.Ch> got = parsed;
-                final String errF = err;
-                if (got != null && !got.isEmpty()) {
-                    toCache(activeUrl, got);
-                    android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-                    h.post(new Runnable() {
-                        public void run() {
-                            apply(got, p);
-                            if (cb != null) cb.onDone(true, Channels.ALL.size(), null);
-                        }
-                    });
-                } else if (cb != null) {
-                    android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-                    h.post(new Runnable() {
-                        public void run() { cb.onDone(true, Channels.ALL.size(), errF); }
-                    });
+                if (parsed != null && !parsed.isEmpty()) {
+                    toCache(url, parsed);
+                } else {
+                    List<Channels.Ch> old = fromCache(url);
+                    if (old != null && !old.isEmpty()) parsed = old;
                 }
+                if (bindName.length() > 0) boundEpg = bindName;
+
+                final boolean ok = parsed != null && !parsed.isEmpty();
+                final List<Channels.Ch> parsedF = parsed;
+                final String errF = err;
+                android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+                h.post(new Runnable() {
+                    public void run() {
+                        if (ok) {
+                            applyCustom(p, parsedF);
+                            if (cb != null) cb.onDone(true, Channels.ALL.size(), null);
+                        } else if (cb != null) {
+                            cb.onDone(true, Channels.ALL.size(), errF == null ? "播放列表加载失败" : errF);
+                        }
+                    }
+                });
             }
         }, "playlist-load").start();
     }
 
-    private static void apply(List<Channels.Ch> list, Sources.Playlist p) {
-        String group = headerOf(p, "group-title", "");
-        Set<String> cats = new LinkedHashSet<String>();
-        // V10.33：内置央视频道作为基线保留（走 BK/H5E 独家链路），第三方频道叠加在后（走直连）。
-        // 这样一份 ALL 同时承载"央视增强 + 通用 IPTV"，取流层按 Ch.custom 自动分流。
-        List<Channels.Ch> merged = new ArrayList<Channels.Ch>();
-        Set<String> keys = new LinkedHashSet<String>();
-        List<Channels.Ch> builtin = Channels.builtinList();
-        for (int i = 0; i < builtin.size(); i++) {
-            Channels.Ch c = builtin.get(i);
-            merged.add(c);
-            keys.add(c.key);
-            if (!Channels.CAT_FAV.equals(c.cat) && !Channels.CAT_ALL.equals(c.cat)) cats.add(c.cat);
+    /** 只从缓存重建（分组改名/隐藏/排序等覆盖层变更后调用，不发网络）。 */
+    static void reapply() {
+        Sources.Playlist p = Sources.currentPlaylist();
+        if (isBuiltin(p)) { applyBuiltin(); return; }
+        List<Channels.Ch> cached = fromCache(p.url);
+        if (cached != null && !cached.isEmpty()) applyCustom(p, cached);
+    }
+
+    /* ==================== V10.44：校验后覆盖（杜绝负更新） ==================== */
+
+    /**
+     * 更新当前播放列表：强制重新下载并解析，只有解析出有效频道才覆盖缓存与频道表；
+     * 失败时保留原有列表数据和缓存。
+     */
+    static void refreshCurrent(final Cb cb) {
+        final Sources.Playlist p = Sources.currentPlaylist();
+        boundEpg = "";
+        if (isBuiltin(p)) {
+            if (cb != null) cb.onDone(false, Channels.ALL.size(), "内置官方频道无需更新");
+            return;
         }
-        // 第三方频道编号接续内置；key 若与内置撞车则加后缀，避免覆盖内置取流映射。
-        int no = merged.size();
-        for (int i = 0; i < list.size(); i++) {
-            Channels.Ch c = list.get(i);
-            String key = c.key;
-            int dup = 1;
-            while (keys.contains(key)) key = c.key + "_x" + (++dup);
-            merged.add(new Channels.Ch(++no, key, c.name, c.tag, c.cat, c.color,
-                    c.logo, c.stream, c.epgId, true));
-            keys.add(key);
-            cats.add(c.cat);
+        final String url = p.url;
+        new Thread(new Runnable() {
+            public void run() {
+                List<Channels.Ch> parsed = null;
+                String err = null;
+                String bindName = "";
+                try {
+                    String body = fetchBody(url);
+                    if (body == null || body.length() < 32) {
+                        err = "播放列表为空或不可达";
+                    } else {
+                        parsed = parse(body);
+                        if (parsed.isEmpty()) err = "播放列表无有效频道";
+                        else {
+                            String epg = extractEpgUrl(body);
+                            if (epg.length() > 0) {
+                                String n = Sources.bindPlaylistEpg(epg, p.name);
+                                if (n != null && n.length() > 0) bindName = n;
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    err = t.getClass().getSimpleName()
+                            + (t.getMessage() == null ? "" : ": " + t.getMessage());
+                }
+                final boolean valid = parsed != null && !parsed.isEmpty();
+                if (valid) {
+                    toCache(url, parsed);
+                    if (bindName.length() > 0) boundEpg = bindName;
+                }
+                final List<Channels.Ch> parsedF = parsed;
+                final String errF = err;
+                android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+                h.post(new Runnable() {
+                    public void run() {
+                        if (valid) {
+                            applyCustom(p, parsedF);
+                            if (cb != null) cb.onDone(true, Channels.ALL.size(), null);
+                        } else if (cb != null) {
+                            cb.onDone(true, Channels.ALL.size(),
+                                    errF == null ? "更新失败" : errF);
+                        }
+                    }
+                });
+            }
+        }, "playlist-refresh").start();
+    }
+
+    /**
+     * 更新所有播放列表：逐个下载解析，成功才覆盖各自缓存；失败保留原缓存。
+     * 不在此处重建频道表，由调用方在回调后按需 reapply/重连。
+     */
+    static void refreshAll(final AllCb cb) {
+        final List<Sources.Playlist> all = Sources.playlists();
+        final List<Sources.Playlist> targets = new ArrayList<Sources.Playlist>();
+        for (int i = 0; i < all.size(); i++) {
+            if (!isBuiltin(all.get(i))) targets.add(all.get(i));
         }
-        cats.add(Channels.CAT_FAV);
-        cats.add(Channels.CAT_ALL);
-        Channels.setActive(merged, cats.toArray(new String[0]));
+        if (targets.isEmpty()) {
+            if (cb != null) cb.onDone(0, 0, false, "没有可更新的播放列表");
+            return;
+        }
+        final String curUrl = Sources.currentPlaylist().url;
+        new Thread(new Runnable() {
+            public void run() {
+                int ok = 0, fail = 0;
+                boolean curUpdated = false;
+                for (int i = 0; i < targets.size(); i++) {
+                    Sources.Playlist p = targets.get(i);
+                    try {
+                        String body = fetchBody(p.url);
+                        if (body == null || body.length() < 32) throw new Exception("为空或不可达");
+                        List<Channels.Ch> parsed = parse(body);
+                        if (parsed.isEmpty()) throw new Exception("无有效频道");
+                        toCache(p.url, parsed);
+                        ok++;
+                        if (p.url != null && p.url.equals(curUrl)) curUpdated = true;
+                    } catch (Throwable t) {
+                        fail++;
+                    }
+                }
+                final int fOk = ok, fFail = fail;
+                final boolean fCur = curUpdated;
+                android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+                h.post(new Runnable() {
+                    public void run() {
+                        if (cb != null) cb.onDone(fOk, fFail, fCur, null);
+                    }
+                });
+            }
+        }, "playlist-refresh-all").start();
+    }
+
+    /** 本次加载里新绑定的列表自带 EPG 源名（读后清空）。 */
+    static String takeBoundEpg() {
+        String s = boundEpg;
+        boundEpg = "";
+        return s == null ? "" : s;
+    }
+
+    /* ==================== 构建活动频道表 ==================== */
+
+    private static void applyBuiltin() {
+        URLS.clear(); HEADERS.clear();
+        applyTable(Channels.builtinList());
+    }
+
+    private static void applyCustom(Sources.Playlist p, List<Channels.Ch> raw) {
+        URLS.clear(); HEADERS.clear();
         String hdr = buildHeaders(p);
-        for (int i = 0; i < merged.size(); i++) {
-            Channels.Ch c = merged.get(i);
-            if (!c.custom) continue;
+        for (int i = 0; i < raw.size(); i++) {
+            Channels.Ch c = raw.get(i);
             URLS.put(c.key, c.stream);
             if (hdr.length() > 0) HEADERS.put(c.key, hdr);
         }
-        Diag.log("播放列表 " + p.name + "：内置 " + builtin.size() + " + 第三方 " + list.size()
-                + " = " + merged.size() + " 路" + (group.length() > 0 ? " / " + group : ""));
+        applyTable(raw);
+    }
+
+    /**
+     * 统一建表：原始频道 → 分组计算 → 隐藏分组剔除/改名/排序/重编号 → 写回 Channels。
+     */
+    private static void applyTable(List<Channels.Ch> raw) {
+        Set<String> rawCats = new LinkedHashSet<String>();
+        for (int i = 0; i < raw.size(); i++) {
+            String c = raw.get(i).cat;
+            if (c != null && c.length() > 0) rawCats.add(c);
+        }
+        ChannelEdit.Groups g = ChannelEdit.buildGroups(rawCats);
+        List<Channels.Ch> ov = ChannelEdit.applyChannels(raw, g);
+        List<String> cats = new ArrayList<String>();
+        cats.add(Channels.CAT_FAV);
+        cats.add(Channels.CAT_ALL);
+        cats.addAll(g.visible);
+        Channels.setActive(ov, cats.toArray(new String[0]), g.all);
+        Diag.log("播放列表生效：" + ov.size() + " 路 / " + g.visible.size() + " 个分组");
     }
 
     private static String buildHeaders(Sources.Playlist p) {
@@ -155,9 +305,11 @@ final class PlaylistRepo {
         appendHeader(sb, "Referer", p.referer);
         if (p.headers != null && p.headers.length() > 0) {
             String[] parts = p.headers.split("\\|");
-            for (String s : parts) if (s.trim().length() > 0) {
+            for (int i = 0; i < parts.length; i++) {
+                String s = parts[i].trim();
+                if (s.length() == 0) continue;
                 if (sb.length() > 0) sb.append('|');
-                sb.append(s.trim());
+                sb.append(s);
             }
         }
         return sb.toString();
@@ -169,27 +321,91 @@ final class PlaylistRepo {
         sb.append(k).append(": ").append(v);
     }
 
-    private static String headerOf(Sources.Playlist p, String key, String def) {
-        String all = buildHeaders(p);
-        // 播放列表自身的 group-title 不来自 header，保留接口以便将来扩展
-        return def;
+    static String urlOf(String key) {
+        Channels.Ch c = Channels.byKey(key);
+        if (c != null && c.custom && c.urls.length > 0) {
+            int i = lineSel(key);
+            if (i < 0 || i >= c.urls.length) i = 0;
+            return c.urls[i];
+        }
+        return URLS.get(key);
     }
 
-    static String urlOf(String key) { return URLS.get(key); }
     static String headersOf(String key) { return HEADERS.get(key); }
+
     static boolean custom(String key) {
         Channels.Ch c = Channels.byKey(key);
         return c != null && c.custom;
     }
+
     static String activeUrl() { return activeUrl; }
+
+    /* ==================== 多线路 ==================== */
+
+    static int lineCount(String key) {
+        Channels.Ch c = Channels.byKey(key);
+        return c == null ? 1 : c.lineCount();
+    }
+
+    static int lineSel(String key) {
+        Integer i = LINE_SEL.get(key);
+        return i == null ? 0 : i;
+    }
+
+    static void lineSel(String key, int i) {
+        if (i <= 0) LINE_SEL.remove(key); else LINE_SEL.put(key, i);
+    }
 
     /* ==================== m3u 解析 ==================== */
 
+    /**
+     * 从 m3u 头部提取播放列表自带的 EPG 地址：
+     * #EXTM3U url-tvg="..." / x-tvg-url="..." 或 #EXT-X-TV-URL:...
+     */
+    static String extractEpgUrl(String body) {
+        if (body == null) return "";
+        int lim = Math.min(body.length(), 4000);
+        String head = body.substring(0, lim);
+        String[] keys = {"url-tvg=", "x-tvg-url=", "tvg-url="};
+        for (int i = 0; i < keys.length; i++) {
+            int idx = head.indexOf(keys[i]);
+            if (idx < 0) continue;
+            int a = idx + keys[i].length();
+            if (a >= head.length()) continue;
+            char q = head.charAt(a);
+            String v;
+            if (q == '"' || q == '\'') {
+                int e = head.indexOf(q, a + 1);
+                if (e < 0) continue;
+                v = head.substring(a + 1, e).trim();
+            } else {
+                int e = a;
+                while (e < head.length() && !Character.isWhitespace(head.charAt(e))) e++;
+                v = head.substring(a, e).trim();
+            }
+            if (v.startsWith("http")) return v;
+        }
+        int tv = head.indexOf("#EXT-X-TV-URL:");
+        if (tv >= 0) {
+            int a = tv + 15;
+            int e = head.indexOf('\n', a);
+            String v = (e < 0 ? head.substring(a) : head.substring(a, e)).trim();
+            if (v.startsWith("http")) return v;
+        }
+        return "";
+    }
+
+    /**
+     * 解析 m3u：
+     *  - 同 key（同 tvg-id / 同名）的多条 URL 合并为一个频道的多线路
+     *  - 抓 catchup-source / catchup / catchup-days / timeshift
+     */
     static List<Channels.Ch> parse(String body) {
         List<Channels.Ch> out = new ArrayList<Channels.Ch>();
+        if (body == null) return out;
+        Map<String, Integer> byKey = new HashMap<String, Integer>();
         String[] lines = body.split("\\r?\\n");
         String attrs = null, name = null;
-        Set<String> used = new LinkedHashSet<String>();
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i].trim();
             if (line.length() == 0) continue;
@@ -209,17 +425,72 @@ final class PlaylistRepo {
                         : (tvgName != null && tvgName.length() > 0 ? tvgName : display);
                 String base = id != null && id.length() > 0 ? id : display;
                 String key = slug(base);
-                int dup = 1;
-                while (used.contains(key)) key = slug(base) + "_" + (++dup);
-                used.add(key);
+
+                // 同台多线路聚合
+                Integer exist = byKey.get(key);
+                if (exist != null) {
+                    Channels.Ch old = out.get(exist);
+                    out.set(exist, addLine(old, line));
+                    if (old.catchup.length() == 0) {
+                        String cs = catchupOf(attrs);
+                        if (cs.length() > 0) {
+                            Channels.Ch o2 = out.get(exist);
+                            out.set(exist, new Channels.Ch(o2.no, o2.key, o2.name, o2.tag, o2.cat,
+                                    o2.color, o2.logo, o2.stream, o2.epgId, true,
+                                    cs, catchupDaysOf(attrs), o2.urls));
+                        }
+                    }
+                    attrs = null; name = null;
+                    continue;
+                }
+
                 String cat = categoryOf(group, display);
                 int no = out.size() + 1;
+                int days = catchupDaysOf(attrs);
                 out.add(new Channels.Ch(no, key, display, shortTag(display), cat,
-                        PALETTE[(no - 1) % PALETTE.length], logo, line, epg, true));
+                        PALETTE[(no - 1) % PALETTE.length], logo, line, epg, true,
+                        catchupOf(attrs), days, new String[]{line}));
+                byKey.put(key, out.size() - 1);
                 attrs = null; name = null;
             }
         }
         return out;
+    }
+
+    private static Channels.Ch addLine(Channels.Ch c, String url) {
+        for (int i = 0; i < c.urls.length; i++) if (c.urls[i].equals(url)) return c;
+        String[] nu = Arrays.copyOf(c.urls, c.urls.length + 1);
+        nu[c.urls.length] = url;
+        return new Channels.Ch(c.no, c.key, c.name, c.tag, c.cat, c.color,
+                c.logo, c.stream, c.epgId, c.custom, c.catchup, c.catchupDays, nu);
+    }
+
+    /** catchup-source 模板；无占位符时按 append 语义补 start/end。 */
+    private static String catchupOf(String attrs) {
+        String src = attr(attrs, "catchup-source");
+        if (src.length() == 0) {
+            String cv = attr(attrs, "catchup");
+            if (cv.indexOf('{') >= 0 || cv.startsWith("http")) src = cv;
+        }
+        if (src.length() == 0) return "";
+        if (src.indexOf('{') < 0) {
+            src = src + (src.contains("?") ? "&" : "?") + "start={start}&end={end}";
+        }
+        return src;
+    }
+
+    private static int catchupDaysOf(String attrs) {
+        int d = parseInt(attr(attrs, "catchup-days"));
+        if (d <= 0) d = parseInt(attr(attrs, "timeshift"));
+        if (d <= 0) d = parseInt(attr(attrs, "catchup-days"));
+        return d;
+    }
+
+    private static int parseInt(String s) {
+        if (s == null) return 0;
+        int v = 0;
+        try { v = Integer.parseInt(s.trim()); } catch (Throwable ignore) {}
+        return v;
     }
 
     private static String categoryOf(String group, String name) {
@@ -229,7 +500,8 @@ final class PlaylistRepo {
         if (g.contains("卫视")) return Channels.CAT_WS;
         if (g.contains("4k") || g.contains("8k") || g.contains("高清") || g.contains("uhd")) return Channels.CAT_UHD;
         if (g.contains("国际") || g.contains("international")) return Channels.CAT_INTL;
-        if (group != null && group.length() > 0 && group.length() <= 12) return group;
+        if (group != null && group.length() > 0 && group.length() <= 12
+                && !Channels.CAT_ALL.equals(group) && !Channels.CAT_FAV.equals(group)) return group;
         return Channels.CAT_OTHER;
     }
 
@@ -266,6 +538,28 @@ final class PlaylistRepo {
         return e < 0 ? "" : attrs.substring(a + 1, e).trim();
     }
 
+    /* ==================== 读取（网络 / 本地文件） ==================== */
+
+    private static String fetchBody(String url) throws Exception {
+        if (url == null) throw new Exception("空地址");
+        if (url.startsWith("file://")) {
+            String path = url.substring(7);
+            File f = new File(path);
+            if (!f.exists()) throw new Exception("本地文件不存在");
+            FileInputStream in = new FileInputStream(f);
+            try {
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                return new String(bo.toByteArray(), "UTF-8");
+            } finally { try { in.close(); } catch (Throwable ignore) {} }
+        }
+        Map<String, String> h = new HashMap<String, String>();
+        h.put("User-Agent", Sources.globalUa());
+        return Cctv.httpGet(Sources.applyRawProxy(url), h, 20000);
+    }
+
     /* ==================== 缓存 ==================== */
 
     private static String cacheKey(String url) {
@@ -282,10 +576,17 @@ final class PlaylistRepo {
             List<Channels.Ch> out = new ArrayList<Channels.Ch>();
             for (int i = 0; i < a.length(); i++) {
                 JSONObject o = a.getJSONObject(i);
+                List<String> us = new ArrayList<String>();
+                JSONArray ua = o.optJSONArray("us");
+                if (ua != null) {
+                    for (int k = 0; k < ua.length(); k++) us.add(ua.optString(k, ""));
+                }
+                String[] urls = us.isEmpty() ? null : us.toArray(new String[0]);
                 out.add(new Channels.Ch(
                         o.optInt("no", i + 1), o.optString("k"), o.optString("n"),
                         o.optString("t"), o.optString("c"), o.optInt("col", PALETTE[i % PALETTE.length]),
-                        o.optString("l"), o.optString("u"), o.optString("e"), true));
+                        o.optString("l"), o.optString("u"), o.optString("e"), true,
+                        o.optString("cs", ""), o.optInt("cd", 0), urls));
             }
             return out.isEmpty() ? null : out;
         } catch (Throwable t) {
@@ -302,6 +603,13 @@ final class PlaylistRepo {
                 o.put("no", c.no); o.put("k", c.key); o.put("n", c.name);
                 o.put("t", c.tag); o.put("c", c.cat); o.put("col", c.color);
                 o.put("l", c.logo); o.put("u", c.stream); o.put("e", c.epgId);
+                if (c.catchup.length() > 0) o.put("cs", c.catchup);
+                if (c.catchupDays > 0) o.put("cd", c.catchupDays);
+                if (c.urls.length > 1) {
+                    JSONArray ua = new JSONArray();
+                    for (int i = 0; i < c.urls.length; i++) ua.put(c.urls[i]);
+                    o.put("us", ua);
+                }
                 a.put(o);
             }
             sp.edit().putString(cacheKey(url), a.toString()).apply();
@@ -314,7 +622,7 @@ final class PlaylistRepo {
         Map<String, ?> all = sp.getAll();
         for (String k : all.keySet()) if (k.startsWith(PREFIX)) ed.remove(k);
         ed.apply();
-        URLS.clear(); HEADERS.clear();
-        Channels.resetBuiltin();
+        URLS.clear(); HEADERS.clear(); LINE_SEL.clear();
+        applyBuiltin();
     }
 }
