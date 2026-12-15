@@ -42,8 +42,10 @@ public class MainActivity extends Activity {
     private VideoView video;
     /** V10.38：IJK 通用播放器内核（第三方 m3u8 直连 + 官方 H5E 软解容错），与 video 二选一。 */
     private SoftPlayer soft;
-    /** 播放器内核：false=系统 VideoView，true=IJK FFmpeg。 */
+    /** 播放器内核：false=系统 VideoView，true=IJK FFmpeg。V10.45 新增 Media3 内核。 */
     private boolean softMode = false;
+    /** V10.45：Media3/ExoPlayer + FFmpeg 扩展（TextureView，可被系统截屏）。 */
+    private Media3Player media3 = null;
     /** V10.38：当前第三方是否走直连 m3u8；直连失败的频道 key 记入 fallbackDirectKey，换台自然失效。 */
     private boolean thirdDirect = false;
     private String fallbackDirectKey = null;
@@ -146,6 +148,7 @@ public class MainActivity extends Activity {
             softMode = true;
         }
         if (softMode) Diag.step("IJK FFmpeg 通用内核已开启");
+        if (Prefs.playerCore() == Prefs.CORE_MEDIA3) Diag.step("Media3/ExoPlayer 内核已开启");
 
         buildUi();
         showScreen(S_HOME);
@@ -283,6 +286,42 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             Diag.fail("IJK 初始化失败，退回系统播放器", t);
             softMode = false;   // so 加载失败，强制用 VideoView
+        }
+
+        // V10.45：Media3/ExoPlayer + FFmpeg 扩展（TextureView 输出，系统可截屏）。
+        // 初始化失败时自动降级到系统内核，不影响原播放链路。
+        try {
+            media3 = new Media3Player(this);
+            media3.setListener(new Media3Player.Listener() {
+                public void onPrepared(int w, int h) {
+                    Diag.step("Media3 onPrepared " + w + "x" + h + " / 已推 " + (Diag.bytes / 1024) + "KB");
+                    if (playErr > 0) { playErr = 0; Diag.err = ""; }
+                    overlay.invalidate();
+                }
+                public void onFirstFrame() { Diag.step("Media3 首帧上屏"); }
+                public void onBuffering(boolean on) {
+                    Diag.step(on ? "Media3 缓冲开始" : "Media3 缓冲结束");
+                }
+                public void onError(int code, String message) {
+                    buffering = false;
+                    playErr++;
+                    Diag.fail("Media3 错误 " + code + "：" + message, null);
+                    overlay.invalidate();
+                    if (thirdDirect) onDirectFailed();
+                    playErr = 0;
+                    ui.postDelayed(new Runnable() {
+                        public void run() { if (!isFinishing()) reconnect(); }
+                    }, 700);
+                }
+            });
+            media3.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            root.addView(media3);
+            media3.setVisibility(View.GONE);
+            Diag.log("Media3 内核已就绪");
+        } catch (Throwable t) {
+            Diag.fail("Media3 初始化失败，降级到系统播放器", t);
+            media3 = null;
         }
 
         home = new HomeScreen(this);
@@ -683,9 +722,12 @@ public class MainActivity extends Activity {
         if (!fallback && custom && directUrl != null && directUrl.length() > 0) {
             thirdDirect = true;
             String hdr = PlaylistRepo.headersOf(key);
-            Diag.step("第三方直连 LibVLC：" + key);
+            int tc = activeCore(key);
+            String coreName = tc == Prefs.CORE_MEDIA3 ? "Media3+FFmpeg"
+                    : tc == Prefs.CORE_IJK ? "IJK" : "LibVLC";
+            Diag.step("第三方直连 " + coreName + "：" + key);
             restartPlayer(Uri.parse(directUrl), key, hdr, true);
-            PlayInfo.set("第三方直连 · LibVLC", "", false);
+            PlayInfo.set("第三方直连 · " + coreName, "", false);
         } else {
             thirdDirect = false;
             // 官方频道走代理（按内核选解码）；第三方直连失败回退也走代理，但强制 VideoView。
@@ -722,22 +764,34 @@ public class MainActivity extends Activity {
         bufTries = 0;
         try { video.stopPlayback(); } catch (Throwable ignore) {}
         if (softMode && soft != null) try { soft.stop(); } catch (Throwable ignore) {}
+        if (media3 != null) try { media3.stop(); } catch (Throwable ignore) {}
         ui.postDelayed(new Runnable() {
             public void run() {
                 if (!key.equals(streamKey)) return;
-                // V10.40：第三方频道（直连或回退代理）一律用系统 VideoView/LibVLC。
-                // 本机 IJK 缺 AC3/EAC3 音轨解码且 AudioTrack 无声，不能承载第三方。
-                // 只有官方频道才按用户内核选择（VideoView 硬解 / IJK 软解容错）。
+                // V10.45：官方按「播放器内核」，第三方按「第三方内核」独立选择。
+                //   CORE_SYSTEM = 系统 VideoView/LibVLC（硬解，截屏抓不到）
+                //   CORE_IJK    = IJK FFmpeg（官方软解容错）
+                //   CORE_MEDIA3 = ExoPlayer + FFmpeg 扩展 + TextureView（可截屏）
                 boolean third = PlaylistRepo.custom(key);
-                boolean useIjk = !third && softMode && soft != null;
+                int core = third ? Prefs.thirdCore() : Prefs.playerCore();
+                boolean useM3 = core == Prefs.CORE_MEDIA3 && media3 != null;
+                boolean useIjk = core == Prefs.CORE_IJK && soft != null && !third;
                 try {
-                    if (useIjk) {
+                    if (useM3) {
                         video.setVisibility(View.GONE);
+                        if (soft != null) soft.setVisibility(View.GONE);
+                        media3.setVisibility(View.VISIBLE);
+                        media3.setDataSource(uri.toString(), headerSpec, direct);
+                        media3.start();
+                    } else if (useIjk) {
+                        video.setVisibility(View.GONE);
+                        if (media3 != null) media3.setVisibility(View.GONE);
                         soft.setVisibility(View.VISIBLE);
                         soft.setDataSource(uri.toString());
                         soft.start();
                     } else {
-                        soft.setVisibility(View.GONE);
+                        if (soft != null) soft.setVisibility(View.GONE);
+                        if (media3 != null) media3.setVisibility(View.GONE);
                         video.setVisibility(View.VISIBLE);
                         // 第三方直连：把播放列表 UA/Referer 注入系统播放器。
                         if (direct && headerSpec != null && headerSpec.length() > 0) {
@@ -809,9 +863,11 @@ public class MainActivity extends Activity {
         public void run() {
             try {
                 if (streamKey != null && !buffering && Diag.err != null && Diag.err.length() > 0) {
-                    boolean useIjkNow = !PlaylistRepo.custom(currentKey()) && softMode && soft != null;
-                    boolean playing = useIjkNow
-                            ? (soft != null && soft.isPlaying() && soft.position() > 0)
+                    int coreNow = activeCore(currentKey());
+                    boolean playing = coreNow == Prefs.CORE_MEDIA3 && media3 != null
+                            ? (media3.isPlaying() && media3.position() > 0)
+                            : coreNow == Prefs.CORE_IJK && soft != null
+                            ? (soft.isPlaying() && soft.position() > 0)
                             : (video != null && video.isPlaying() && video.getCurrentPosition() > 0);
                     if (playing) {
                         Diag.clearTransientErr();
@@ -840,9 +896,11 @@ public class MainActivity extends Activity {
             }
             // V10.40：第三方频道实际用 VideoView（即使 softMode=true 也不影响），
             // 必须按"当前频道实际内核"判断，否则直连时 soft.isPlaying() 恒 false → 误报信号中断。
-            boolean useIjkNow = !PlaylistRepo.custom(currentKey()) && softMode && soft != null;
-            boolean playingNow = useIjkNow
-                    ? soft.isPlaying() && soft.position() > 0
+            int coreNow = activeCore(currentKey());
+            boolean playingNow = coreNow == Prefs.CORE_MEDIA3 && media3 != null
+                    ? (media3.isPlaying() && media3.position() > 0)
+                    : coreNow == Prefs.CORE_IJK && soft != null
+                    ? (soft.isPlaying() && soft.position() > 0)
                     : video.isPlaying() && video.getCurrentPosition() > 0;
             if (playingNow) {
                 buffering = false;
@@ -874,13 +932,32 @@ public class MainActivity extends Activity {
 
     boolean isBuffering() { return buffering; }
 
+    /** V10.45：媒体信息里显示的内核名称。 */
+    private String coreDisplayName(String key, boolean direct) {
+        int c = activeCore(key);
+        String core = c == Prefs.CORE_MEDIA3 ? "Media3+FFmpeg · TextureView"
+                : c == Prefs.CORE_IJK ? "IJK FFmpeg · 软解" : "系统 VideoView/LibVLC";
+        if (direct) return core + " · 第三方直连";
+        return core + (PlaylistRepo.custom(key) ? " · 代理回退" : " · 官方代理");
+    }
+
+    /** V10.45：当前频道实际使用的内核（官方/第三方可不同）。 */
+    int activeCore(String key) {
+        if (key == null) return Prefs.playerCore();
+        int c = PlaylistRepo.custom(key) ? Prefs.thirdCore() : Prefs.playerCore();
+        if (c == Prefs.CORE_MEDIA3 && media3 == null) return Prefs.CORE_SYSTEM;
+        if (c == Prefs.CORE_IJK && soft == null) return Prefs.CORE_SYSTEM;
+        return c;
+    }
+
     void reconnect() {
         // V10.38：从 Prefs 同步内核设置（设置页切换只改了 Prefs，内存值可能过期）。
         // so 加载失败时强制系统内核，避免 IJK 不可用还去用它。
         softMode = (Prefs.playerCore() == Prefs.CORE_IJK) && soft != null;
-        // 两个播放器都停：切内核时避免旧内核残留音频。
+        // 三个播放器都停：切内核时避免旧内核残留音频。
         try { video.stopPlayback(); } catch (Throwable ignore) {}
         if (soft != null) try { soft.stop(); } catch (Throwable ignore) {}
+        if (media3 != null) try { media3.stop(); } catch (Throwable ignore) {}
         playCurrent();
     }
 
@@ -1224,21 +1301,21 @@ public class MainActivity extends Activity {
                 launchExternalPlayer();
                 break;
             case ControlHud.A_HW:
-                if (soft == null) { toast("IJK 内核不可用，保持系统内核"); break; }
-                softMode = false;
-                Prefs.playerCore(Prefs.CORE_SYSTEM);
-                fallbackDirectKey = null;   // 切内核后重新尝试最优线路
-                toast("已切换系统内核 · 仅影响官方频道解码");
-                reconnect();
-                break;
-            case ControlHud.A_SW:
-                if (soft == null) { toast("IJK 内核不可用"); break; }
-                softMode = true;
-                Prefs.playerCore(Prefs.CORE_IJK);
+            case ControlHud.A_SW: {
+                // V10.45：内核按钮对当前频道生效；官方与第三方分别记忆内核。
+                int target = index == ControlHud.A_HW ? Prefs.CORE_SYSTEM : Prefs.CORE_IJK;
+                boolean third = PlaylistRepo.custom(currentKey());
+                if (third) Prefs.thirdCore(target);
+                else {
+                    Prefs.playerCore(target);
+                    softMode = target == Prefs.CORE_IJK;
+                }
                 fallbackDirectKey = null;
-                toast("已切换 IJK 内核 · 仅影响官方频道（第三方固定 LibVLC 直连）");
+                toast("已切换" + (third ? "第三方" : "官方") + "内核 → "
+                        + (target == Prefs.CORE_IJK ? "IJK FFmpeg" : "系统 VideoView"));
                 reconnect();
                 break;
+            }
             case ControlHud.A_FRAME:
                 toggleAdaptiveFrame();
                 break;
@@ -1263,9 +1340,7 @@ public class MainActivity extends Activity {
                 "频道 · " + ch.name,
                 "线路 · " + (PlayInfo.line == null ? "-" : PlayInfo.line),
                 "分辨率 · " + (PlayInfo.quality == null ? "-" : PlayInfo.quality),
-                "内核 · " + (PlaylistRepo.custom(ch.key)
-                        ? (thirdDirect ? "系统 LibVLC · 第三方直连" : "系统 LibVLC · 代理回退")
-                        : (softMode ? "IJK FFmpeg · 官方软解" : "系统 VideoView · 官方硬解")),
+                "内核 · " + coreDisplayName(ch.key, thirdDirect),
                 "已推送 · " + (Diag.bytes / 1024) + " KB / " + Diag.segs + " 片",
                 "播放列表 · " + (PlaylistRepo.custom(ch.key) ? "自定义" : "内置官方")
         };
@@ -1313,7 +1388,10 @@ public class MainActivity extends Activity {
         paused = !paused;
         if (paused) {
             try {
-                if (softMode && soft != null) soft.pause(); else video.pause();
+                int core = activeCore(currentKey());
+                if (core == Prefs.CORE_MEDIA3 && media3 != null) media3.pause();
+                else if (core == Prefs.CORE_IJK && soft != null) soft.pause();
+                else video.pause();
             } catch (Throwable ignore) {}
             toast("已暂停 · 确定键恢复实时播放");
         } else {
@@ -1874,6 +1952,7 @@ public class MainActivity extends Activity {
         hideUaInline();
         if (proxy != null) proxy.stop();
         if (soft != null) soft.release();
+        if (media3 != null) media3.release();
         if (keyTone != null) { try { keyTone.release(); } catch (Throwable ignore) {} keyTone = null; }
     }
 }

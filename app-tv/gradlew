@@ -1,0 +1,2 @@
+#!/bin/bash
+exec /opt/gradle-8.11.1/bin/gradle "$@"

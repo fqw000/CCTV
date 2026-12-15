@@ -65,12 +65,30 @@ final class Prefs {
      * CORE_SYSTEM = 系统 VideoView（兼容模式：官方走本地代理 BK/H5E，第三方走本地代理 streamDirect）
      * CORE_IJK    = IJK FFmpeg 通用内核（推荐：官方仍走本地代理 BK/H5E，第三方直连 m3u8，
      *               FFmpeg 全功能处理分片衔接/时间戳/宽高比，根治卡顿、音画不同步、画面不居中） */
-    static final int CORE_SYSTEM = 0, CORE_IJK = 1;
-    static int playerCore() { return softDecode() ? CORE_IJK : CORE_SYSTEM; }
-    static void playerCore(int v) { softDecode(v == CORE_IJK); }
-    /** 默认 IJK 通用内核（softdec 缺省 true）。官方频道仍走本地代理 BK/H5E，不受影响。 */
+    static final int CORE_SYSTEM = 0, CORE_IJK = 1, CORE_MEDIA3 = 2;
+    /** V10.45：内核改为独立 int 存储；旧 softdec=true 迁移到 IJK。 */
+    static int playerCore() {
+        int v = sp.getInt("player_core", -1);
+        if (v >= CORE_SYSTEM && v <= CORE_MEDIA3) return v;
+        return softDecode() ? CORE_IJK : CORE_SYSTEM;
+    }
+    static void playerCore(int v) {
+        sp.edit().putInt("player_core", v).apply();
+        softDecode(v == CORE_IJK);
+    }
+    /** 兼容旧设置键；新版本请用 playerCore()。 */
     static boolean softDecode() { return sp.getBoolean("softdec", true); }
     static void softDecode(boolean v) { sp.edit().putBoolean("softdec", v).apply(); }
+
+    /**
+     * V10.45：第三方频道内核（默认系统 LibVLC；可选 Media3 TextureView 以便系统截屏）。
+     * 0=系统 VideoView/LibVLC  1=IJK FFmpeg  2=Media3/ExoPlayer + FFmpeg 扩展
+     */
+    static int thirdCore() {
+        int v = sp.getInt("third_core", CORE_SYSTEM);
+        return (v >= CORE_SYSTEM && v <= CORE_MEDIA3) ? v : CORE_SYSTEM;
+    }
+    static void thirdCore(int v) { sp.edit().putInt("third_core", v).apply(); }
 
     static boolean colorful() { return sp.getBoolean("colorful", true); }
     static void colorful(boolean v) { sp.edit().putBoolean("colorful", v).apply(); }

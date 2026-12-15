@@ -1,0 +1,73 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.cctv.live'
+    compileSdk 35
+    buildToolsVersion '34.0.0'
+
+    defaultConfig {
+        applicationId 'com.cctv.live'
+        minSdk 23
+        targetSdk 23
+        versionCode 55
+        versionName '10.45-media3'
+        multiDexEnabled true
+        // 目标老电视为 32 位；IJK so 仅 armeabi-v7a。
+        // 若同时打入 NextLib 的 arm64 so，64 位设备只会装 arm64 库 → IJK 加载失败。
+        ndk { abiFilters 'armeabi-v7a' }
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile '../AndroidManifest.xml'
+            java.srcDirs = ['../src']
+            res.srcDirs = ['../res']
+            assets.srcDirs = ['../assets']
+            jniLibs.srcDirs = ['../libs/ijkplayer/lib']
+        }
+    }
+
+    signingConfigs {
+        release {
+            storeFile file('../cctv.jks')
+            storePassword System.getenv('KS_PASS') ?: 'cctv2026'
+            keyAlias System.getenv('KS_ALIAS') ?: 'cctv'
+            keyPassword System.getenv('KEY_PASS') ?: 'cctv2026'
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+            shrinkResources false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+        coreLibraryDesugaringEnabled true
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+    // Media3 1.5.1：minSdk 21，兼容 API23；HLS 扩展用于第三方 m3u8 直连。
+    implementation 'androidx.media3:media3-exoplayer:1.5.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
+    implementation 'androidx.media3:media3-extractor:1.5.1'
+    // FFmpeg 软解扩展（AC3/EAC3/MPEG-2 等），含 armeabi-v7a so。
+    implementation 'com.github.anilbeesetti.nextlib:nextlib-media3ext:0.8.4'
+    // 保留 IJK 内核（Java 层）
+    implementation files('../libs/ijkplayer/java/ijkplayer-java.jar')
+
+    testImplementation 'junit:junit:4.13.2'
+}

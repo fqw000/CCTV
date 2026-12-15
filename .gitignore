@@ -39,3 +39,9 @@ app-tv/.toolchain/
 *.tmp
 *.log
 /tmp/
+#
+.gradle/
+build/
+app/build/
+local.properties
+*.iml

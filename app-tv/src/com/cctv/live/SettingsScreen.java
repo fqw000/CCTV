@@ -38,7 +38,7 @@ final class SettingsScreen extends Screen {
             A_RECONNECT = 5, A_SOFT = 6, A_EPG_MANAGE = 7, A_PL_MANAGE = 8,
             A_UA = 9, A_KEYS = 10, A_LINE = 11, A_KEYSOUND = 12, A_DEBUG = 13,
             A_LOGO = 14, A_CLEAR = 15, A_TMDB = 16, A_PROXY = 17, A_ADV = 18,
-            A_VERSION = 19, A_CAT = 20, A_PL_REFRESH = 21;
+            A_VERSION = 19, A_CAT = 20, A_PL_REFRESH = 21, A_THIRD_CORE = 22;
 
     private final List<Item> items = new ArrayList<Item>();
     private final List<Integer> focusables = new ArrayList<Integer>();
@@ -180,9 +180,12 @@ final class SettingsScreen extends Screen {
         row("清晰度", "仅内置官方频道生效（第三方清晰度由源决定）", VALUE, A_QUALITY).icon = Icons.QUALITY;
         row("播放线路", "BK 优先 / 仅官网 · 仅内置官方频道", VALUE, A_LINE)
                 .icon = Icons.SIGNAL;
-        row("播放器内核", "系统 VideoView / IJK FFmpeg · 仅内置官方频道", VALUE, A_SOFT).icon = Icons.CHIP;
+        row("播放器内核", "系统 VideoView / IJK FFmpeg / Media3+FFmpeg · 仅内置官方", VALUE, A_SOFT)
+                .icon = Icons.CHIP;
 
         head("播放");
+        row("第三方内核", "系统 LibVLC / IJK / Media3+FFmpeg · 仅第三方频道", VALUE, A_THIRD_CORE)
+                .icon = Icons.CHIP;
         row("重新连接", "强制重建当前推流", ACTION, A_RECONNECT).icon = Icons.LINK;
 
         head("高级");
@@ -436,12 +439,18 @@ final class SettingsScreen extends Screen {
         }
     }
 
+    private static String coreLabel(int core) {
+        if (core == Prefs.CORE_MEDIA3) return "Media3+FFmpeg（可截屏）";
+        if (core == Prefs.CORE_IJK) return "IJK FFmpeg";
+        return "系统 VideoView";
+    }
+
     private String valueOf(Item it) {
         switch (it.action) {
             case A_QUALITY: return Prefs.qualityLabel();
             case A_LINE: return new String[]{"BK 优先·兜底", "仅官网"}[Prefs.lineMode()];
-            case A_SOFT: return Prefs.playerCore() == Prefs.CORE_IJK
-                    ? "IJK FFmpeg" : "系统 VideoView";
+            case A_SOFT: return coreLabel(Prefs.playerCore());
+            case A_THIRD_CORE: return coreLabel(Prefs.thirdCore());
             case A_CAT: return "管理";
             case A_EPG_MANAGE: return Sources.currentEpg().name;
             case A_PL_MANAGE: return Sources.currentPlaylist().name;
@@ -1050,7 +1059,7 @@ final class SettingsScreen extends Screen {
                 {"分组移动", "直播频道：聚焦分组按确定进入，左右移动，再按确定固定\n分组管理：聚焦分组长按确定进入，上下移动，确定保存"},
                 {"分组管理", "确定 改名（同名=合并）· 菜单 隐藏/恢复\n底部 恢复默认 一键取消隐藏/合并/排序"},
                 {"播放页 · HUD 收起", "上下 换台 · 确定 暂停/播放（恢复重新拉实时流）\n左 播放控件 · 右 频道列表 · 菜单 电视指南 · 返回 退出"},
-                {"播放页 · 控件 HUD", "上下左右 移动焦点 · 确定 执行 · 返回 关闭\n线路/分辨率就地选择；进度条左右微调、长按快进快退"},
+                {"播放页 · 控件 HUD", "上下左右 移动焦点 · 确定 执行 · 返回 关闭\n线路/分辨率就地选择；系统/IJK 切换官方内核，第三方在设置页切换"},
                 {"电视指南", "上下 频道 · 左右 节目 · 确定 播放 · 菜单 回到当前时间 · 返回 上层"},
                 {"设置", "上下 选择 · 确定 进入/切换 · 返回 逐层返回上级"},
                 {"手机触摸", "滑动 = 方向键 · 轻点 = 确定；横竖屏自适应"}
@@ -1434,10 +1443,16 @@ final class SettingsScreen extends Screen {
             case A_KEYSOUND: Prefs.keySound(!Prefs.keySound()); toast(Prefs.keySound() ? "按键音已开启" : "按键音已关闭"); break;
             case A_DEBUG: Prefs.debug(!Prefs.debug()); Diag.uiEnabled = Prefs.debug(); toast(Prefs.debug() ? "调试信息已开启" : "调试信息已关闭"); break;
             case A_SOFT:
-                int nextCore = Prefs.playerCore() == Prefs.CORE_IJK ? Prefs.CORE_SYSTEM : Prefs.CORE_IJK;
+                int nextCore = (Prefs.playerCore() + 1) % 3;
                 Prefs.playerCore(nextCore);
-                toast(nextCore == Prefs.CORE_IJK ? "IJK FFmpeg 内核 · 仅官方频道" : "系统 VideoView 内核 · 兼容");
+                toast("内置官方内核 → " + coreLabel(nextCore));
                 act.reconnect();   // 立即应用到当前频道，无需重启
+                break;
+            case A_THIRD_CORE:
+                int nextThird = (Prefs.thirdCore() + 1) % 3;
+                Prefs.thirdCore(nextThird);
+                toast("第三方内核 → " + coreLabel(nextThird));
+                act.reconnect();
                 break;
             case A_QUALITY: act.cycleQuality(); break;
             case A_LINE: act.openLinePickerFromSettings(); break;

@@ -74,11 +74,20 @@ final class ControlHud extends Screen {
                 String[] lines = {"BK 优先 · H5E 兜底", "仅官网 H5E"};
                 return lines[Prefs.lineMode()];
             case A_QUALITY: return Prefs.qualityLabel();
-            case A_HW: return Prefs.playerCore() == Prefs.CORE_SYSTEM ? "官方·使用中" : "官方·点击切换";
-            case A_SW: return Prefs.playerCore() == Prefs.CORE_IJK ? "官方·使用中" : "官方·点击切换";
+            case A_HW: return coreLabel(Prefs.CORE_SYSTEM, false);
+            case A_SW: return coreLabel(Prefs.CORE_IJK, false);
             case A_FRAME: return Prefs.adaptiveFrame() ? "已开启" : "已关闭";
             default: return "";
         }
+    }
+
+    /** V10.45：内核按钮按频道类型显示真实状态（官方 / 第三方分开）。 */
+    private String coreLabel(int which, boolean unused) {
+        MainActivity a = (MainActivity) getContext();
+        boolean third = PlaylistRepo.custom(a.currentKey());
+        int cur = third ? Prefs.thirdCore() : Prefs.playerCore();
+        String who = third ? "第三方" : "官方";
+        return who + (cur == which ? "·使用中" : "·点击切换");
     }
 
     @Override
