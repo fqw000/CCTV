@@ -179,6 +179,13 @@ public final class LiveProxy {
         return baseUrl() + "/live.ts?ch=" + enc(channel) + "&br=" + enc(br == null ? "hd" : br);
     }
 
+    /** V10.33 回看：startSec/endSec 来自 EPG Program（秒），走独立路由不干扰直播。 */
+    public String replayUrl(String channel, String br, long startSec, long endSec) {
+        return baseUrl() + "/replay.ts?ch=" + enc(channel)
+                + "&br=" + enc(br == null ? "hd" : br)
+                + "&stime=" + startSec + "&etime=" + endSec;
+    }
+
     private static String enc(String s) {
         try { return java.net.URLEncoder.encode(s, "UTF-8"); } catch (Exception e) { return s; }
     }
@@ -210,7 +217,19 @@ public final class LiveProxy {
                 String ch = params.get("ch");
                 String br = params.get("br");
                 if (ch == null) { sendText(out, "400 Bad Request", "text/plain", "missing ch"); return; }
-                streamLive(out, ch, br == null ? "hd" : br);
+                streamLive(out, ch, br == null ? "hd" : br, null, 0L, 0L);
+                return;
+            }
+            if ("/replay.ts".equals(path)) {
+                String ch = params.get("ch");
+                String br = params.get("br");
+                if (ch == null) { sendText(out, "400 Bad Request", "text/plain", "missing ch"); return; }
+                long stime = parseLong(params.get("stime"), 0L);
+                long etime = parseLong(params.get("etime"), 0L);
+                if (stime <= 0 || etime <= stime) {
+                    sendText(out, "400 Bad Request", "text/plain", "bad time range"); return;
+                }
+                streamLive(out, ch, br == null ? "hd" : br, null, stime, etime);
                 return;
             }
             sendText(out, "404 Not Found", "text/plain", "not found");
@@ -220,6 +239,11 @@ public final class LiveProxy {
             try { if (in != null) in.close(); } catch (Exception e) {}
             try { s.close(); } catch (Exception e) {}
         }
+    }
+
+    private static long parseLong(String s, long def) {
+        if (s == null) return def;
+        try { return Long.parseLong(s.trim()); } catch (Throwable t) { return def; }
     }
 
     private static Map<String, String> parseQuery(String q) {
@@ -350,7 +374,14 @@ public final class LiveProxy {
         }
     }
 
-    private void streamLive(OutputStream out, String channel, String brPref) throws Exception {
+    /**
+     * @param replayMaster null=直播；非 null=回看（由调用方已拼好 timeshift master URL）。
+     *                     回看强制走 H5E 线路：跳过 BK 取票、跳过花屏回切 BK，
+     *                     其余 selectVariant / fetchSegment / 解密 / retimestampTs 原样复用。
+     */
+    private void streamLive(OutputStream out, String channel, String brPref,
+                            String replayMaster, long stime, long etime) throws Exception {
+        final boolean replay = stime > 0L && etime > stime;
         StringBuilder head = new StringBuilder();
         // 直播流没有 Content-Length，用 HTTP/1.0 + close 明确告诉播放器"读到连接关闭为止"。
         // HTTP/1.1 下既无长度又无 chunked 是非法组合，LibVLC（MiPlayer 内核）会判为坏响应。
@@ -367,7 +398,8 @@ public final class LiveProxy {
         activeStream = task;
         PlayInfo.set("线路获取中…", "", false); // V10.17：换台瞬间即给占位，避免残留上一频道线路
         bkRecoverNote = ""; // 新频道/重连：清掉上一频道的回切退出提示
-        armH5eNotice();     // V10.30：每次推流只提示一次 H5E 网络波动
+        // V10.33：回看不走 syncPlayInfo（不会触发 H5E 提示），故无需武装。
+        if (!replay) armH5eNotice();  // V10.30：每次直播推流只提示一次 H5E 网络波动
 
         // V10.27：用户播放列表里的频道直接用第三方 m3u8，BK/H5E 不参与。
         String directUrl = PlaylistRepo.urlOf(channel);
@@ -400,7 +432,8 @@ public final class LiveProxy {
         // 旧实现只调一次 playurlsRotated：bkliveinfo 偶发 hello/403 时一次失败就直接
         // 落 H5E，用户看到"换台瞬间就是 H5E、没看到 BK 尝试"。这里显式重试并打点。
         final int BK_INIT_TRY = 3;
-        boolean bkWanted = (Prefs.lineMode() == 0)
+        // V10.33：回看只有 timeshift master（H5E 加密），BK 明文线路没有回看能力，必须跳过。
+        boolean bkWanted = !replay && (Prefs.lineMode() == 0)
                 && BkChannel.supported(channel) && !bkCooling(channel);
         if (bkWanted) {
             for (int t = 1; t <= BK_INIT_TRY && !bkMode; t++) {
@@ -431,11 +464,18 @@ public final class LiveProxy {
         warmupLeft = WARMUP_SEGS; // V10.10：首片缺参考帧会花屏，丢弃第 1 片
         for (int attempt = 0; attempt < 4 && subUrl == null; attempt++) {
             try {
-                // 每次尝试都强制刷新 master（getMasterUrl 有 30s 缓存，首次失败也缓存了坏值）
-                synchronized (masterCache) { masterCache.remove(channel); }
-                String masterUrl = Cctv.getMasterM3u8(channel);
-                synchronized (masterCache) {
-                    masterCache.put(channel, new Cached(masterUrl, System.currentTimeMillis() + MASTER_TTL));
+                String masterUrl;
+                if (replay) {
+                    // V10.33 回看：master 每次重新签名，不进直播 masterCache（定位参数随时段变）
+                    masterUrl = Cctv.getTimeshiftM3u8(channel, stime, etime);
+                    Diag.step("回看取流 " + channel + " " + stime + "~" + etime);
+                } else {
+                    // 每次尝试都强制刷新 master（getMasterUrl 有 30s 缓存，首次失败也缓存了坏值）
+                    synchronized (masterCache) { masterCache.remove(channel); }
+                    masterUrl = Cctv.getMasterM3u8(channel);
+                    synchronized (masterCache) {
+                        masterCache.put(channel, new Cached(masterUrl, System.currentTimeMillis() + MASTER_TTL));
+                    }
                 }
                 String masterBody = Cctv.httpGet(masterUrl, hdr, 15000);
                 String variantUrl = selectVariant(masterUrl, masterBody, brPref);
@@ -443,11 +483,12 @@ public final class LiveProxy {
                     subUrl = Cctv.absolutize(masterUrl, variantUrl);
                 }
             } catch (Exception e) {
+                Diag.fail(replay ? "回看取流" : "H5E 取流", e);
                 try { Thread.sleep(600); } catch (Exception ignore) {}
             }
         }
         if (subUrl == null) {
-            Diag.fail("取流失败：BK 与备用线路均不可用", null);
+            Diag.fail(replay ? "回看失败：timeshift 线路不可用" : "取流失败：BK 与备用线路均不可用", null);
             if (activeStream == task) activeStream = null;
             return;
         }
@@ -463,7 +504,11 @@ public final class LiveProxy {
         while (running && !task.isCancelled()) {
             // V10.26：唯一线路标签写入点。每轮以实际推流状态刷新一次，
             // 任何切换（403 降级 / 回切 BK / BK 取票失败）都在下一轮自动纠正。
-            syncPlayInfo(bkMode, subUrl);
+            if (replay) {
+                PlayInfo.set("回看", PlayInfo.qualityOfVariant(subUrl), false);
+            } else {
+                syncPlayInfo(bkMode, subUrl);
+            }
             try {
                 // 首屏加速说明：不再每 90 秒同步调用 playurls 刷新 URL。
                 // 那次调用是同步 HTTPS（老 CPU 上 1~3 秒），期间不推数据，
@@ -476,7 +521,7 @@ public final class LiveProxy {
                 // ---- V10.16：H5E 花屏风险 → 受控回切 BK（无缝，不重启播放器） ----
                 // 只有「当前在 H5E + 用户没锁仅官网 + 该频道支持 BK」时才尝试；
                 // 每频道本次播放最多 BK_RECOVER_MAX 次，失败先冷却，用尽即停并常驻提示。
-                if (!bkMode && Prefs.lineMode() == 0
+                if (!replay && !bkMode && Prefs.lineMode() == 0
                         && BkChannel.supported(channel) && !bkCooling(channel)) {
                     long now = System.currentTimeMillis();
                     if (bkRecoverTries >= BK_RECOVER_MAX) {

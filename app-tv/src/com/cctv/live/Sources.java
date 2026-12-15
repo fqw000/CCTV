@@ -28,7 +28,9 @@ final class Sources {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
     static final String EPG_CCTV = "https://api.cntv.cn";
-    static final String EPG_XMLTV = "https://raw.githubusercontent.com/CCSH/IPTV/refs/heads/main/e.xml";
+    // V10.33：CCSH e.xml 已撤，改用 fanmingming（事实通用 XMLTV）；gzip 版可用 https://epg.zsdc.eu.org/t.xml.gz
+    static final String EPG_XMLTV = "https://live.fanmingming.com/e.xml";
+    static final String EPG_XMLTV_GZ = "https://epg.zsdc.eu.org/t.xml.gz";
     static final String PL_IPTVFLOW = "https://raw.githubusercontent.com/fqw000/IPTVFlow/refs/heads/main/output/live.m3u";
 
     static final class EpgSource {
@@ -63,9 +65,19 @@ final class Sources {
                 }
             } catch (Throwable ignore) {}
         }
-        if (out.isEmpty()) {
-            out.add(new EpgSource("央视官方 (api.cntv.cn)", EPG_CCTV, true));
-            out.add(new EpgSource("CCSH XMLTV (e.xml)", EPG_XMLTV, true));
+        // V10.34：内置源按 URL 去重补齐。原实现仅在列表为空时用内置默认，
+        // 导致老用户升级后看不到新增的内置源（fanmingming / gzip）。
+        EpgSource[] builtin = new EpgSource[]{
+                new EpgSource("央视官方 (api.cntv.cn)", EPG_CCTV, true),
+                new EpgSource("XMLTV fanmingming (e.xml)", EPG_XMLTV, true),
+                new EpgSource("XMLTV gzip (t.xml.gz)", EPG_XMLTV_GZ, true)
+        };
+        for (EpgSource b : builtin) {
+            boolean exists = false;
+            for (EpgSource e : out) {
+                if (b.url.equals(e.url)) { exists = true; break; }
+            }
+            if (!exists) out.add(b);
         }
         return out;
     }
@@ -94,7 +106,7 @@ final class Sources {
     static boolean isXmltv(EpgSource s) {
         if (s == null) return false;
         String u = s.url == null ? "" : s.url.toLowerCase();
-        return u.contains(".xml") || s.name.toLowerCase().contains("xmltv");
+        return u.contains(".xml") || u.contains(".gz") || s.name.toLowerCase().contains("xmltv");
     }
 
     /* ==================== 播放列表 ==================== */

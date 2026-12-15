@@ -512,6 +512,31 @@ public class MainActivity extends Activity {
         playCurrent();
     }
 
+    /** V10.33：回看已结束节目。复用直播播放器与代理，仅换成 /replay.ts 长连接。 */
+    void playReplay(Channels.Ch ch, long startSec, long endSec) {
+        if (ch == null || proxy == null || !proxyReady) {
+            toast("回看暂不可用");
+            return;
+        }
+        // 回看仅官方频道有意义（BK/官方 H5E timeshift），自定义源无 timeshift 地址
+        if (PlaylistRepo.custom(ch.key)) {
+            toast("自定义频道不支持回看");
+            return;
+        }
+        playing = Channels.indexOf(ch.key);
+        Prefs.lastKey(ch.key);
+        playErr = 0;
+        Diag.reset();
+        PlayInfo.set("线路获取中…", "", false);
+        prefetchAround(playing);
+        proxy.cancelActive();
+        streamKey = ch.key;
+        String url = proxy.replayUrl(ch.key, Prefs.quality(), startSec, endSec);
+        restartPlayer(Uri.parse(url), ch.key);
+        if (playerMode) { overlay.show(); bumpOverlay(); }
+        toast("回看 " + ch.name);
+    }
+
     void playCurrent() {
         // V10.17：换台/重连瞬间即给占位线路标签，避免残留上一频道的 H5E/BK（真实值由推片线程回填）
         PlayInfo.set("线路获取中…", "", false);
@@ -1151,10 +1176,11 @@ public class MainActivity extends Activity {
     /* ==================== 全局按键 ==================== */
 
     private long lastKeySoundAt = 0;
-    /** V10.31：按键音双通道。电视端系统 FX 音源经常缺失，ToneGenerator 音量过低
-     * 在 MiTV4A 上同样听不到；这里同时触发系统音效与高音量合成音，任一通道可用即可。 */
+    /** V10.32：按键音统一走 STREAM_MUSIC 单一通道。
+     * 旧实现的 playSoundEffect(STREAM_SYSTEM) 与 ToneGenerator(STREAM_SYSTEM) 不受媒体
+     * 音量控制，音量 +- 调的是 STREAM_MUSIC，导致"按键音不跟随音量"。现只保留
+     * STREAM_MUSIC 合成音：AudioTrack 会按该流当前音量自动缩放，音量 +-/静音与直播一致。 */
     private android.media.ToneGenerator keyTone = null;
-    private android.media.ToneGenerator keyToneSystem = null;
 
     private void maybeKeySound(int c) {
         if (!Prefs.keySound()) return;
@@ -1166,27 +1192,16 @@ public class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         if (now - lastKeySoundAt < 70L) return;
         lastKeySoundAt = now;
-        // 通道 1：系统按键音（部分 ROM 无声，但不影响通道 2）
-        try {
-            if (audio != null) audio.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD);
-        } catch (Throwable ignore) {}
-        // 通道 2：本地合成音，音量由 12 提到 80、时长 40→70ms。
+        // 媒体音量已静音时不发声，与直播行为一致。
+        if (audio != null && audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) return;
+        // 仅 STREAM_MUSIC：相对音量设 100，让按键音随媒体音量线性变化。
         try {
             if (keyTone == null) {
-                keyTone = new android.media.ToneGenerator(AudioManager.STREAM_MUSIC, 80);
+                keyTone = new android.media.ToneGenerator(AudioManager.STREAM_MUSIC, 100);
             }
-            keyTone.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 70);
+            keyTone.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 60);
         } catch (Throwable t) {
             keyTone = null;
-        }
-        // 通道 3：系统流合成音，覆盖只路由 STREAM_MUSIC 的电视 ROM。
-        try {
-            if (keyToneSystem == null) {
-                keyToneSystem = new android.media.ToneGenerator(AudioManager.STREAM_SYSTEM, 80);
-            }
-            keyToneSystem.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 70);
-        } catch (Throwable t) {
-            keyToneSystem = null;
         }
     }
 
@@ -1349,6 +1364,5 @@ public class MainActivity extends Activity {
         if (proxy != null) proxy.stop();
         if (soft != null) soft.release();
         if (keyTone != null) { try { keyTone.release(); } catch (Throwable ignore) {} keyTone = null; }
-        if (keyToneSystem != null) { try { keyToneSystem.release(); } catch (Throwable ignore) {} keyToneSystem = null; }
     }
 }

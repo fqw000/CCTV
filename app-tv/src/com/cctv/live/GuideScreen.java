@@ -338,7 +338,15 @@ final class GuideScreen extends Screen {
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                act.playChannel(Channels.ALL.get(focusRow));
+                Channels.Ch ch = Channels.ALL.get(focusRow);
+                // V10.33：已结束的官方节目 → 回看；正在播出/未来 → 直播。
+                // 回看窗口约 7~13 天，超出时服务端 404，由取流层报错提示。
+                EpgRepo.Program focused = (l != null && focusProg < l.size()) ? l.get(focusProg) : null;
+                if (focused != null && focused.end <= now() && !PlaylistRepo.custom(ch.key)) {
+                    act.playReplay(ch, focused.start, focused.end);
+                } else {
+                    act.playChannel(ch);
+                }
                 if (fromPlayer) act.closeGuideSheetPublic();
                 else act.enterPlayer();
                 return true;

@@ -784,6 +784,13 @@ final class Http {
             bos.write(buf, 0, n);
             left -= n;
         }
+        // V10.34：读不满声明的 content-length = 响应被截断（连接中断/坏边缘节点）。
+        // 原实现返回部分字节当作成功，EPG 3MB 文件在 46KB 处截断后 XmlPullParser 报
+        // Unexpected EOF，但节点未被 markBad，3 次重试仍连同一坏节点、同样截断。
+        // 抛异常后由 get0 的 catch 分支 markBad(host,ip) 并换节点重试，才能真正自愈。
+        if (left > 0) {
+            throw new IOException("响应截断: 期望 " + len + "B, 实得 " + (len - left) + "B");
+        }
         return bos.toByteArray();
     }
 

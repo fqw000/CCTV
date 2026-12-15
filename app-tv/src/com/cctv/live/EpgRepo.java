@@ -219,10 +219,14 @@ final class EpgRepo {
             try {
                 Map<String, String> h = new HashMap<String, String>();
                 h.put("User-Agent", Sources.globalUa());
-                String body = Cctv.httpGet(url, h, 25000);
-                if (body == null || body.length() < 100) throw new Exception("XMLTV 为空");
-                data = XmlTv.parse(body);
+                // V10.33：按字节流读取，gzip 魔数(1f 8b)判断，流式解压解析，低内存。
+                byte[] raw = Cctv.httpGetBytes(url, h, 25000);
+                if (raw == null || raw.length < 100) throw new Exception("XMLTV 为空");
+                boolean gz = raw.length >= 2 && (raw[0] & 0xFF) == 0x1F && (raw[1] & 0xFF) == 0x8B;
+                data = XmlTv.parse(new java.io.ByteArrayInputStream(raw), gz);
                 XmlTv.set(url, d, data);
+                Diag.log("XMLTV " + (gz ? "gzip " : "") + raw.length + "B → "
+                        + data.programs.size() + " 频道");
             } catch (Throwable t) {
                 XmlTv.abortLoad();
                 Diag.log("EPG XMLTV 解析失败: " + t.getClass().getSimpleName()

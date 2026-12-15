@@ -191,8 +191,8 @@ public final class Cctv {
         return ts + "-" + rand + "-" + md5(channel + ts + String.valueOf(rand) + SALT);
     }
 
-    /** 返回 VDN 的 manifest.hls_cdrm；失败抛异常。含重试。 */
-    public static String getMasterM3u8(String channel) throws Exception {
+    /** 取 VDN manifest 下指定字段；失败抛异常。含重试。直播/回看共用同一套签名调度。 */
+    private static String manifestUrl(String channel, String field) throws Exception {
         Exception last = null;
         Random rnd = new Random();
         for (int attempt = 0; attempt < 3; attempt++) {
@@ -212,7 +212,7 @@ public final class Cctv {
                 if ("yes".equals(obj.optString("ack"))) {
                     org.json.JSONObject manifest = obj.optJSONObject("manifest");
                     if (manifest != null) {
-                        String hls = manifest.optString("hls_cdrm");
+                        String hls = manifest.optString(field);
                         if (hls != null && hls.length() > 0) return hls;
                     }
                 }
@@ -221,7 +221,27 @@ public final class Cctv {
                 last = e;
             }
         }
-        throw (last != null) ? last : new Exception("getMasterM3u8 failed");
+        throw (last != null) ? last : new Exception("manifest " + field + " failed");
+    }
+
+    /** 返回 VDN 的 manifest.hls_cdrm（直播）；失败抛异常。含重试。 */
+    public static String getMasterM3u8(String channel) throws Exception {
+        return manifestUrl(channel, "hls_cdrm");
+    }
+
+    /**
+     * 回看/时移主 m3u8（V10.33）。
+     *
+     * manifest.hls_cdrm_timeshift 是「从指定时间点开始的直播流」，不是点播文件。
+     * begintimeabs/endtimeabs 必须是毫秒且成对出现（EPG Program 的 start/end 是秒），
+     * 缺 endtimeabs 或漏乘 1000 都会定位错乱 —— 详见 docs/10-回看接口说明.md §8.3。
+     */
+    public static String getTimeshiftM3u8(String channel, long startSec, long endSec) throws Exception {
+        String base = manifestUrl(channel, "hls_cdrm_timeshift");
+        String sep = base.indexOf('?') >= 0 ? "&" : "?";
+        return base + sep
+                + "begintimeabs=" + (startSec * 1000L)
+                + "&endtimeabs=" + (endSec * 1000L);
     }
 
     /** 绝对化 URL（主 m3u8 的分片是相对根路径） */

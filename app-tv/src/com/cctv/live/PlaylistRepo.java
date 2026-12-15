@@ -107,17 +107,41 @@ final class PlaylistRepo {
     private static void apply(List<Channels.Ch> list, Sources.Playlist p) {
         String group = headerOf(p, "group-title", "");
         Set<String> cats = new LinkedHashSet<String>();
+        // V10.33：内置央视频道作为基线保留（走 BK/H5E 独家链路），第三方频道叠加在后（走直连）。
+        // 这样一份 ALL 同时承载"央视增强 + 通用 IPTV"，取流层按 Ch.custom 自动分流。
+        List<Channels.Ch> merged = new ArrayList<Channels.Ch>();
+        Set<String> keys = new LinkedHashSet<String>();
+        List<Channels.Ch> builtin = Channels.builtinList();
+        for (int i = 0; i < builtin.size(); i++) {
+            Channels.Ch c = builtin.get(i);
+            merged.add(c);
+            keys.add(c.key);
+            if (!Channels.CAT_FAV.equals(c.cat) && !Channels.CAT_ALL.equals(c.cat)) cats.add(c.cat);
+        }
+        // 第三方频道编号接续内置；key 若与内置撞车则加后缀，避免覆盖内置取流映射。
+        int no = merged.size();
+        for (int i = 0; i < list.size(); i++) {
+            Channels.Ch c = list.get(i);
+            String key = c.key;
+            int dup = 1;
+            while (keys.contains(key)) key = c.key + "_x" + (++dup);
+            merged.add(new Channels.Ch(++no, key, c.name, c.tag, c.cat, c.color,
+                    c.logo, c.stream, c.epgId, true));
+            keys.add(key);
+            cats.add(c.cat);
+        }
         cats.add(Channels.CAT_FAV);
         cats.add(Channels.CAT_ALL);
-        for (Channels.Ch c : list) cats.add(c.cat);
-        if (cats.size() == 2) cats.add(Channels.CAT_OTHER);
-        Channels.setActive(list, cats.toArray(new String[0]));
+        Channels.setActive(merged, cats.toArray(new String[0]));
         String hdr = buildHeaders(p);
-        for (Channels.Ch c : list) {
+        for (int i = 0; i < merged.size(); i++) {
+            Channels.Ch c = merged.get(i);
+            if (!c.custom) continue;
             URLS.put(c.key, c.stream);
             if (hdr.length() > 0) HEADERS.put(c.key, hdr);
         }
-        Diag.log("播放列表 " + p.name + "：" + list.size() + " 路" + (group.length() > 0 ? " / " + group : ""));
+        Diag.log("播放列表 " + p.name + "：内置 " + builtin.size() + " + 第三方 " + list.size()
+                + " = " + merged.size() + " 路" + (group.length() > 0 ? " / " + group : ""));
     }
 
     private static String buildHeaders(Sources.Playlist p) {

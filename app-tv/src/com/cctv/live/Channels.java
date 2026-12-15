@@ -112,6 +112,14 @@ final class Channels {
         return out;
     }
 
+    /** V10.33：内置频道表副本，供第三方播放列表"叠加"（而非替换）时使用。 */
+    static List<Ch> builtinList() { return builtin(); }
+
+    /** 内置频道的默认分组。 */
+    static String[] builtinCats() {
+        return new String[]{CAT_FAV, CAT_ALL, CAT_CN, CAT_UHD, CAT_INTL, CAT_WS};
+    }
+
     /** 由 PlaylistRepo 调用，整体替换活动频道表与分组。 */
     static void setActive(List<Ch> list, String[] cats) {
         ALL = (list == null || list.isEmpty()) ? builtin() : new ArrayList<Ch>(list);

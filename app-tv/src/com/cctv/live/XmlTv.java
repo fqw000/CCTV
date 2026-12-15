@@ -4,6 +4,7 @@ import android.util.Xml;
 
 import org.xmlpull.v1.XmlPullParser;
 
+import java.io.InputStream;
 import java.io.StringReader;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
@@ -46,11 +47,37 @@ final class XmlTv {
     static void abortLoad() { loading = false; }
 
     static Data parse(String xml) throws Exception {
-        Data d = new Data();
         XmlPullParser p = Xml.newPullParser();
         p.setInput(new StringReader(xml));
-        // channel 表：id + display-name 都作为匹配别名
-        Map<String, String> pendingNames = new HashMap<String, String>();
+        return parse(p);
+    }
+
+    /**
+     * V10.33：从字节流解析（支持 xml / xml.gz）。
+     * 用 XmlPullParser 直接吃 InputStream，配合 GZIPInputStream 边解压边解析，
+     * 避免把 6.8MB 解压结果整体读入内存（低占用，兼容 API23）。
+     * @param gzipped true=字节流是 gzip（.gz），false=纯文本 xml
+     */
+    static Data parse(InputStream in, boolean gzipped) throws Exception {
+        InputStream src = gzipped ? new java.util.zip.GZIPInputStream(in) : in;
+        try {
+            XmlPullParser p = Xml.newPullParser();
+            p.setInput(src, "UTF-8");
+            return parse(p);
+        } finally {
+            if (gzipped) { try { src.close(); } catch (Throwable ignore) {} }
+        }
+    }
+
+    /** 解析核心：XmlPullParser 一次遍历，channel 别名 + programme 落 map。
+     *  V10.34 修复：原实现在 display-name / programme 分支调用 nextText() 后
+     *  直接 continue，跳过了循环末尾的 type=p.next()，导致 type 变量停留在陈旧的
+     *  START_TAG，而 parser 实际已到 END_TAG；下一轮再次进入 display-name 分支时
+     *  nextText() 在 END_TAG 上抛 "precondition: START_TAG"，XMLTV 解析 100% 失败。
+     *  改为：不用 nextText()，手动 readText() 读文本；分支结束后用
+     *  type=p.getEventType() 同步真实状态，由循环末尾统一推进。 */
+    private static Data parse(XmlPullParser p) throws Exception {
+        Data d = new Data();
         int type = p.getEventType();
         String curId = null;
         while (type != XmlPullParser.END_DOCUMENT) {
@@ -60,12 +87,10 @@ final class XmlTv {
                     curId = p.getAttributeValue(null, "id");
                     if (curId != null && curId.length() > 0) d.aliases.put(norm(curId), curId);
                 } else if ("display-name".equals(tag) && curId != null) {
-                    String v = p.nextText();
-                    if (v != null && v.length() > 0) {
-                        d.aliases.put(norm(v), curId);
-                        pendingNames.put(norm(v), curId);
-                    }
-                    continue;
+                    String v = readText(p);
+                    if (v != null && v.length() > 0) d.aliases.put(norm(v), curId);
+                    // readText 结束于 END_TAG，同步 type 后由循环末尾推进
+                    type = p.getEventType();
                 } else if ("programme".equals(tag)) {
                     String cid = p.getAttributeValue(null, "channel");
                     String start = p.getAttributeValue(null, "start");
@@ -74,7 +99,8 @@ final class XmlTv {
                     int inner = p.next();
                     while (inner != XmlPullParser.END_DOCUMENT) {
                         if (inner == XmlPullParser.START_TAG && "title".equals(p.getName())) {
-                            title = p.nextText(); break;
+                            title = readText(p);
+                            break;
                         }
                         if (inner == XmlPullParser.END_TAG && "programme".equals(p.getName())) break;
                         inner = p.next();
@@ -87,7 +113,8 @@ final class XmlTv {
                         if (l == null) { l = new ArrayList<EpgRepo.Program>(); d.programs.put(canon, l); }
                         l.add(new EpgRepo.Program(s, e, title == null || title.length() == 0 ? "节目" : title.trim()));
                     }
-                    continue;
+                    // 内层可能停在 </title> 或 </programme> 的 END_TAG，统一同步真实状态
+                    type = p.getEventType();
                 }
             } else if (type == XmlPullParser.END_TAG && "channel".equals(p.getName())) {
                 curId = null;
@@ -95,6 +122,22 @@ final class XmlTv {
             type = p.next();
         }
         return d;
+    }
+
+    /** 从当前 START_TAG 读取文本内容，遇到首个 END_TAG 返回。
+     *  不使用 nextText()：它对 START_TAG 前置状态有强断言，遇到嵌套/空标签易抛异常。 */
+    private static String readText(XmlPullParser p) throws Exception {
+        StringBuilder sb = null;
+        int t = p.next();
+        while (t == XmlPullParser.TEXT) {
+            String s = p.getText();
+            if (s != null && s.length() > 0) {
+                if (sb == null) sb = new StringBuilder(s.length());
+                sb.append(s);
+            }
+            t = p.next();
+        }
+        return sb == null ? "" : sb.toString();
     }
 
     /** 把频道显示名归一化后注册为别名，供直连频道匹配（tvg-name 常不在 channel 表里）。 */
@@ -125,15 +168,29 @@ final class XmlTv {
         return b.toString();
     }
 
+    /* V10.34：SimpleDateFormat 构造昂贵，原实现每个 programme 都 new 两次
+     * （39305 个节目 ≈ 8 万次构造）。用 ThreadLocal 复用，解析线程池内零重复构造。 */
+    private static final ThreadLocal<SimpleDateFormat> TS_TZ =
+            new ThreadLocal<SimpleDateFormat>() {
+                protected SimpleDateFormat initialValue() {
+                    return new SimpleDateFormat("yyyyMMddHHmmss Z", Locale.CHINA);
+                }
+            };
+    private static final ThreadLocal<SimpleDateFormat> TS_PLAIN =
+            new ThreadLocal<SimpleDateFormat>() {
+                protected SimpleDateFormat initialValue() {
+                    return new SimpleDateFormat("yyyyMMddHHmmss", Locale.CHINA);
+                }
+            };
+
     private static long ts(String s) {
         if (s == null || s.length() < 12) return 0;
         try {
             String v = s.trim();
-            SimpleDateFormat f = new SimpleDateFormat("yyyyMMddHHmmss Z", Locale.CHINA);
             if (v.length() >= 18 && (v.charAt(14) == ' ' || v.charAt(14) == '+' || v.charAt(14) == '-')) {
-                return f.parse(v).getTime() / 1000L;
+                return TS_TZ.get().parse(v).getTime() / 1000L;
             }
-            return new SimpleDateFormat("yyyyMMddHHmmss", Locale.CHINA).parse(v.substring(0, 14)).getTime() / 1000L;
+            return TS_PLAIN.get().parse(v.substring(0, 14)).getTime() / 1000L;
         } catch (ParseException e) {
             return 0;
         }
