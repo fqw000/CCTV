@@ -38,6 +38,13 @@ final class InputScreen extends FrameLayout {
     private final GradientDrawable bgField1, bgField2, bgStep, bgOk;
     private final View divider;
 
+    // V10.57：EPG 弹窗左右布局——名称/URL 两列并排（label 在上、输入框在下）。
+    // 仅 epgMode 显示；其它模式用原有垂直字段，互不干扰。
+    private final LinearLayout epgRow;      // 水平容器：两列
+    private final TextView epgLabel1, epgLabel2;
+    private final EditText epgField1, epgField2;
+    private final GradientDrawable bgEpgField1, bgEpgField2;
+
     private Cb cb;
     private Cb2 cb2;
     private Cb3 cb3;
@@ -152,6 +159,32 @@ final class InputScreen extends FrameLayout {
         errView.setPadding(0, Ui.dp(2), 0, Ui.dp(2));
         addRow(errView, Ui.dp(18), Ui.dp(4), Ui.dp(18), 0, Ui.dp(18));
 
+        // V10.57：EPG 专用左右布局——每组「文字 + 输入框」各占一行（标签在左、输入框在右），
+        // 插在 divider 之后(label1 之前)。两行垂直堆叠，与原上下布局的字段顺序一致。
+        epgRow = new LinearLayout(a);
+        epgRow.setOrientation(LinearLayout.VERTICAL);
+        epgRow.setVisibility(View.GONE);
+        LinearLayout.LayoutParams epgRowP =
+                new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        epgRowP.topMargin = Ui.dp(12);   // V10.57：分割线与首行留白，避免拥挤
+        epgRowP.leftMargin = Ui.dp(18); epgRowP.rightMargin = Ui.dp(18);
+        ((LinearLayout) panel).addView(epgRow, 2, epgRowP);
+        epgLabel1 = makeLabel(a);
+        epgLabel2 = makeLabel(a);
+        bgEpgField1 = fieldBg(); bgEpgField2 = fieldBg();
+        epgField1 = makeField(a, bgEpgField1);
+        epgField2 = makeField(a, bgEpgField2);
+        LinearLayout.LayoutParams rowP = new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, Ui.dp(40));
+        rowP.bottomMargin = Ui.dp(12);   // V10.57：名称行与 URL 行之间留白
+        epgRow.addView(makeEpgFieldRow(epgLabel1, epgField1), rowP);
+        LinearLayout.LayoutParams rowP2 = new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, Ui.dp(40));
+        rowP2.bottomMargin = Ui.dp(10);  // V10.57：URL 行与偏移量标题之间留白
+        epgRow.addView(makeEpgFieldRow(epgLabel2, epgField2), rowP2);
+        epgField1.setOnEditorActionListener(actionListener);
+        epgField2.setOnEditorActionListener(actionListener);
+
         field1.setOnEditorActionListener(actionListener);
         field2.setOnEditorActionListener(actionListener);
         applyFocus();
@@ -177,6 +210,28 @@ final class InputScreen extends FrameLayout {
     private void detachOk() {
         View parent = (View) ok.getParent();
         if (parent instanceof LinearLayout) ((LinearLayout) parent).removeView(ok);
+    }
+
+    /** V10.57：EPG 左右布局的一行——左侧标签（定宽）+ 右侧输入框（占满余宽）。 */
+    private LinearLayout makeEpgFieldRow(TextView label, EditText field) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        label.setGravity(Gravity.CENTER_VERTICAL);
+        label.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(78), LayoutParams.MATCH_PARENT));
+        field.setLayoutParams(new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
+        row.addView(label);
+        row.addView(field);
+        return row;
+    }
+
+    /** EPG 模式下当前使用的字段（左右布局用 epgField*，其余用 field*）。 */
+    private EditText curField(int idx) {
+        if (epgMode) return idx == 0 ? epgField1 : epgField2;
+        return idx == 0 ? field1 : field2;
+    }
+    private GradientDrawable curBg(int idx) {
+        if (epgMode) return idx == 0 ? bgEpgField1 : bgEpgField2;
+        return idx == 0 ? bgField1 : bgField2;
     }
 
     /** 以 LinearLayout 规则添加一行（上/左/下/右 margin 单位 dp）。 */
@@ -261,8 +316,8 @@ final class InputScreen extends FrameLayout {
         // 当前正在输入的字段：focus==0 → field1，其余输入框字段 → field2
         EditText active = null;
         if ((pairMode || epgMode)) {
-            if (focus == 0) active = field1;
-            else if (focus == 1) active = field2;
+            if (focus == 0) active = curField(0);
+            else if (focus == 1) active = curField(1);
         } else {
             active = field1;
         }
@@ -365,20 +420,22 @@ final class InputScreen extends FrameLayout {
         offsetMin = Sources.EpgSource.clampOffset(offset);
         setupCommon(t, "pair");
         titleView.setText(t == null ? "" : t);
-        label1.setText("名称");
-        label2.setText("URL 地址");
-        label1.setVisibility(View.VISIBLE);
-        label2.setVisibility(View.VISIBLE);
+        // V10.57：左右布局——名称列 + URL 列并排，隐藏原垂直字段
+        epgLabel1.setText("名称");
+        epgLabel2.setText("URL 地址");
+        epgRow.setVisibility(View.VISIBLE);
+        label1.setVisibility(View.GONE);
+        field1Row.setVisibility(View.GONE);
+        label2.setVisibility(View.GONE);
+        field2.setVisibility(View.GONE);
         label3.setVisibility(View.VISIBLE);
-        field1.setVisibility(View.VISIBLE);
-        field2.setVisibility(View.VISIBLE);
         stepper.setVisibility(View.VISIBLE);
         refreshStepper();
-        field1.setHint("例如：我的节目源");
-        field2.setHint("i.e. https://example.com/epg.xml");
-        field1.setText(nInit == null ? "" : nInit);
-        field2.setText(uInit == null ? "https://" : uInit);
-        field1.setSelection(field1.length());
+        epgField1.setHint("例如：我的节目源");
+        epgField2.setHint("i.e. https://example.com/epg.xml");
+        epgField1.setText(nInit == null ? "" : nInit);
+        epgField2.setText(uInit == null ? "https://" : uInit);
+        epgField1.setSelection(epgField1.length());
         ok.setText("保存");
         attachOkBottom();
         urlField = true;
@@ -401,15 +458,25 @@ final class InputScreen extends FrameLayout {
     private void setupCommon(String t, String validateType) {
         errView.setText("");
         setVisibility(View.VISIBLE);
-        field2.setInputType("url".equals(validateType) || "pair".equals(validateType)
-                ? InputType.TYPE_TEXT_VARIATION_URI : InputType.TYPE_CLASS_TEXT);
+        int it = "url".equals(validateType) || "pair".equals(validateType)
+                ? InputType.TYPE_TEXT_VARIATION_URI : InputType.TYPE_CLASS_TEXT;
+        field2.setInputType(it);
+        epgField2.setInputType(it);
+        if (!epgMode) {
+            // V10.57：非 EPG 模式恢复垂直字段布局，隐藏左右布局行
+            epgRow.setVisibility(View.GONE);
+            label1.setVisibility(View.VISIBLE);
+            field1Row.setVisibility(View.VISIBLE);
+            label2.setVisibility(View.VISIBLE);
+            field2.setVisibility(View.VISIBLE);
+        }
     }
 
     private void showAndIme() {
-        field1.postDelayed(new Runnable() {
+        (epgMode ? epgField1 : field1).postDelayed(new Runnable() {
             public void run() {
-                if (focus == 0) field1.requestFocus();
-                showIme(focus == 0 ? field1 : field2);
+                if (focus == 0) curField(0).requestFocus();
+                showIme(curField(focus <= 1 ? focus : 0));
             }
         }, 120L);
     }
@@ -433,8 +500,8 @@ final class InputScreen extends FrameLayout {
         int max = fieldCount();   // ==字段数为按钮
         if (focus < 0) focus = 0;
         if (focus > max) focus = max;
-        setFieldFocus(bgField1, focus == 0);
-        setFieldFocus(bgField2, pairMode && focus == 1);
+        setFieldFocus(curBg(0), focus == 0);
+        setFieldFocus(curBg(1), pairMode && focus == 1);
         setFieldFocus(bgStep, epgMode && focus == 2);
         boolean onBtn = focus == max;
         bgOk.setColor(onBtn ? Ui.ACCENT : 0xFF3A3A3C);
@@ -443,11 +510,11 @@ final class InputScreen extends FrameLayout {
             hideIme();
             // 焦点在按钮/步进器时不再让输入框持有焦点，避免字母键误输入；
             // V10.55：由本弹窗 View 接管焦点，防止焦点回落到设置页画出焦点态白卡片（背景溢出）
-            field1.clearFocus();
-            field2.clearFocus();
+            curField(0).clearFocus();
+            curField(1).clearFocus();
             requestFocus();
         } else {
-            EditText f = focus == 0 ? field1 : field2;
+            EditText f = curField(focus);
             if (f.getVisibility() == View.VISIBLE) f.requestFocus();
         }
         // V10.54：焦点在输入框间切换时，按新焦点重新对齐键盘上沿
@@ -466,16 +533,16 @@ final class InputScreen extends FrameLayout {
     private void hideIme() {
         InputMethodManager im = (InputMethodManager) getContext()
                 .getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (im != null) im.hideSoftInputFromWindow(field1.getWindowToken(), 0);
+        if (im != null) im.hideSoftInputFromWindow(curField(0).getWindowToken(), 0);
         pokeIme();
     }
 
     /** 校验：返回 null 表示通过，否则返回错误文案。 */
     private String validate() {
-        String a = field1.getText().toString().trim();
+        String a = curField(0).getText().toString().trim();
         if (nameRequired && a.length() == 0) return "名称不能为空";
         if (pairMode) {
-            String u = field2.getText().toString().trim();
+            String u = curField(1).getText().toString().trim();
             if (!isValidUrl(u)) return "URL 无效：请输入 http:// 或 https:// 开头的完整地址";
         } else if (urlField) {
             if (!isValidUrl(a)) return "URL 无效：请输入 http:// 或 https:// 开头的完整地址";
@@ -514,8 +581,9 @@ final class InputScreen extends FrameLayout {
             applyFocus();
             return;
         }
-        String a = field1.getText().toString().trim();
-        String b = field2.getText().toString().trim();
+        // V10.57：close() 会清 epgMode，须在 close 之前读取当前布局的字段值
+        String a = curField(0).getText().toString().trim();
+        String b = curField(1).getText().toString().trim();
         Cb saved = cb; Cb2 saved2 = cb2; Cb3 saved3 = cb3;
         int off = offsetMin;
         close();
@@ -534,8 +602,9 @@ final class InputScreen extends FrameLayout {
      */
     boolean handleKey(int keyCode, KeyEvent e) {
         int max = fieldCount();
-        EditText cur = focus == 0 ? field1 : (pairMode && focus == 1 ? field2 : null);
-        // V10.53：EPG 偏移量步进器聚焦时，左右键 ±5 分钟
+        EditText cur = (pairMode && focus <= 1) ? curField(focus) : null;
+        // V10.53：EPG 偏移量步进器聚焦时，左右键 ±5 分钟（V10.57 左右布局下仍是上下两行，
+        // 焦点逻辑与双字段一致：上下键在字段间移动、左右键移光标）。
         if (epgMode && focus == 2) {
             if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
                 offsetMin = Sources.EpgSource.clampOffset(offsetMin - 5);
@@ -556,10 +625,11 @@ final class InputScreen extends FrameLayout {
                     applyFocus();
                     return true;
                 }
-                Cb saved = cb; Cb2 saved2 = cb2;
+                Cb saved = cb; Cb2 saved2 = cb2; Cb3 saved3 = cb3;
                 close();
                 if (saved != null) saved.onCancel();
                 if (saved2 != null) saved2.onCancel();
+                if (saved3 != null) saved3.onCancel();
                 return true;
             }
             case KeyEvent.KEYCODE_DPAD_UP:
@@ -571,16 +641,14 @@ final class InputScreen extends FrameLayout {
             case KeyEvent.KEYCODE_DPAD_LEFT:
                 if (focus == max) {
                     // 从按钮回到输入框（不自动弹键盘，方向键可继续移动光标）
-                    focus = max - 1;
-                    EditText f = focus == 0 ? field1 : field2;
-                    f.requestFocus();
+                    focus = epgMode ? 2 : max - 1;   // V10.57：EPG 按钮上方是步进器
                     applyFocus();
                     return true;
                 }
                 if (pairMode && focus == 1 && cur != null
                         && cur.getSelectionStart() <= 0 && cur.getSelectionEnd() <= 0) {
                     focus = 0;
-                    field1.requestFocus();
+                    curField(0).requestFocus();
                     applyFocus();
                     return true;
                 }
@@ -600,7 +668,7 @@ final class InputScreen extends FrameLayout {
                         }
                         if (focus == 0) {
                             focus = 1;
-                            field2.requestFocus();
+                            curField(1).requestFocus();
                             applyFocus();
                             return true;
                         }
@@ -620,7 +688,7 @@ final class InputScreen extends FrameLayout {
                 }
                 if (focus < max) {
                     // 进入输入状态：弹出软键盘，焦点留在输入框
-                    EditText f = focus == 0 ? field1 : field2;
+                    EditText f = curField(focus == 0 ? 0 : 1);
                     f.requestFocus();
                     applyFocus();
                     showIme(f);

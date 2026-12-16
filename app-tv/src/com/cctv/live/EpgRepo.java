@@ -174,16 +174,23 @@ final class EpgRepo {
         final int cur = Sources.epgSel();
         POOL.execute(new Runnable() {
             public void run() {
-                int okN = 0, failN = 0;
+                int okN = 0, failN = 0, skipN = 0;
                 for (int i = 0; i < list.size(); i++) {
-                    Object[] r = refreshOne(list.get(i), d, i == cur);
+                    // V10.57：按源自动更新开关——关闭的源跳过（当前生效源始终更新，不影响在看的节目单）
+                    Sources.EpgSource src = list.get(i);
+                    if (!src.autoUpdate && i != cur) { skipN++; continue; }
+                    Object[] r = refreshOne(src, d, i == cur);
                     if ((Boolean) r[0]) okN++; else failN++;
                 }
-                final int fOk = okN, fFail = failN;
-                final String msg = fOk == 0
+                final int fOk = okN, fFail = failN, fSkip = skipN;
+                final String msg = (fOk == 0 && fFail == 0)
+                        ? "没有可更新的 EPG 源（已关闭自动更新）"
+                        : fOk == 0
                         ? "全部 " + fFail + " 个 EPG 源更新失败（已保留原数据）"
                         : "已更新 " + fOk + " 个 EPG 源"
-                                + (fFail > 0 ? "，失败 " + fFail + " 个（已保留原数据）" : "");
+                                + (fFail > 0 ? "，失败 " + fFail + " 个" : "")
+                                + (fSkip > 0 ? "，跳过 " + fSkip + " 个（已关闭）" : "")
+                                + (fFail > 0 || fSkip > 0 ? "（已保留原数据）" : "");
                 UI.post(new Runnable() {
                     public void run() { if (cb != null) cb.onDone(fOk > 0, msg); }
                 });

@@ -667,7 +667,7 @@ final class SettingsScreen extends Screen {
         String name = sourceName(detailEpg, detailIndex);
         float y = titleBar(c, name, tH2);
 
-        // V10.31：官方源不展示“删除”操作，避免误导用户。
+        // V10.31：官方源不展示“删除”操作，避免误导用户。V10.57：EPG 源详情页多一项「自动更新」开关。
         int n = detailActionCount();
         int[] icons = new int[n];
         String[] labels = new String[n];
@@ -677,7 +677,16 @@ final class SettingsScreen extends Screen {
         labels[1] = "编辑详细信息";
         icons[2] = detailEpg ? Icons.REFRESH : Icons.EPG;
         labels[2] = detailEpg ? "重新拉取节目单" : "管理 EPG";
-        if (n > 3) { icons[3] = Icons.TRASH; labels[3] = "删除"; }
+        int autoIdx = -1;   // V10.57：EPG 详情页「自动更新」开关所在行
+        int delIdx = -1;
+        if (detailEpg) {
+            autoIdx = 3;
+            icons[3] = Icons.CLOCK;
+            labels[3] = "自动更新";
+            if (n > 4) { delIdx = 4; icons[4] = Icons.TRASH; labels[4] = "删除"; }
+        } else if (n > 3) {
+            delIdx = 3; icons[3] = Icons.TRASH; labels[3] = "删除";
+        }
 
         c.drawText("设置", x0 + Ui.dpf(2), y + Ui.dpf(12), tSec);
         float cardTop = y + Ui.dpf(18);
@@ -690,7 +699,7 @@ final class SettingsScreen extends Screen {
             if (i > 0)
                 c.drawRect(x0 + Ui.dpf(12), ry, x0 + w - Ui.dpf(12), ry + Ui.dpf(0.6f), pSep);
             Icons.draw(c, icons[i], x0 + Ui.dpf(22), ry + rowH / 2f, Ui.dpf(15),
-                    f ? 0xFF0A0A0B : (i == 3 ? 0xFFFF5A4D : Ui.TEXT2), 1.7f);
+                    f ? 0xFF0A0A0B : (i == delIdx ? 0xFFFF5A4D : Ui.TEXT2), 1.7f);
             Paint tp = f ? tRowF : tRow;
             Ui.textLeft(c, labels[i], x0 + Ui.dpf(44), ry + rowH / 2f, tp);
             // V10.44：仅「编辑详细信息」「管理 EPG」有下一级页面，其余即时操作不画 >
@@ -698,6 +707,19 @@ final class SettingsScreen extends Screen {
             if (hasSub) {
                 Icons.draw(c, Icons.CHEVRON, x0 + w - Ui.dpf(18), ry + rowH / 2f, Ui.dpf(9),
                         f ? 0xFF3A3A3E : 0xFF6E6E73, 1.4f);
+            }
+            // V10.57：EPG 详情页「自动更新」行右侧画开关（与主设置页 toggle 同款）
+            if (i == autoIdx) {
+                boolean on = detailEpg && detailIndex >= 0
+                        && detailIndex < Sources.epgSources().size()
+                        && Sources.epgSources().get(detailIndex).autoUpdate;
+                float tw = Ui.dpf(30), th = Ui.dpf(17);
+                float ty = ry + (rowH - th) / 2f;
+                float valueRight = x0 + w - Ui.dpf(12);
+                Ui.rr(c, valueRight - tw, ty, valueRight, ty + th, th / 2f, on ? pTrackOn : pTrack);
+                float kr = th / 2f - Ui.dpf(1.5f);
+                float kx = on ? valueRight - th / 2f : valueRight - tw + th / 2f;
+                c.drawCircle(kx, ty + th / 2f, kr, pKnob);
             }
         }
     }
@@ -726,9 +748,10 @@ final class SettingsScreen extends Screen {
                 || (u != null && u.indexOf("api.cntv.cn") >= 0);
     }
 
-    /** V10.31：详情页操作数量；锁定源不提供“删除”。 */
+    /** V10.31：详情页操作数量；锁定源不提供“删除”。V10.57：EPG 源详情页多一项「自动更新」开关。 */
     private int detailActionCount() {
-        return lockedSource(detailEpg, detailIndex) ? 3 : 4;
+        if (detailEpg) return lockedSource(true, detailIndex) ? 4 : 5;
+        return lockedSource(false, detailIndex) ? 3 : 4;
     }
 
     private void drawPlEdit(Canvas c) {
@@ -1773,10 +1796,25 @@ final class SettingsScreen extends Screen {
                     mode = M_EPG; sel = Sources.epgSel();
                 }
                 break;
-            case 3:  // 删除（官方源已在入口隐藏，这里再做一次守卫）
-                if (!lockedSource(epg, i)) {
+            case 3:  // V10.57：EPG=按源自动更新开关 / 播放列表=删除
+                if (epg) {
+                    List<Sources.EpgSource> l = Sources.epgSources();
+                    if (i >= 0 && i < l.size()) {
+                        Sources.EpgSource s = l.get(i);
+                        s.autoUpdate = !s.autoUpdate;
+                        Sources.saveEpgSources(l);
+                        toast(s.autoUpdate ? "已开启该源的自动更新" : "已关闭该源的自动更新");
+                    }
+                } else if (!lockedSource(epg, i)) {
                     deleteSource(epg, i);
-                    mode = epg ? M_EPG : M_PL;
+                    mode = M_PL;
+                    sel = Math.max(0, Math.min(detailIndex, sourceCount(epg)));
+                }
+                break;
+            case 4:  // V10.57：EPG 删除（官方源已在入口隐藏，这里再做一次守卫）
+                if (epg && !lockedSource(epg, i)) {
+                    deleteSource(epg, i);
+                    mode = M_EPG;
                     sel = Math.max(0, Math.min(detailIndex, sourceCount(epg)));
                 }
                 break;

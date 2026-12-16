@@ -37,9 +37,10 @@ final class Sources {
         String name, url;
         boolean builtin;
         int offsetMin;   // V10.53：EPG 时间偏移（分钟，±5 步进，默认 0）
+        boolean autoUpdate;  // V10.57：按源自动更新开关（默认 true）
         EpgSource(String n, String u, boolean b) { this(n, u, b, 0); }
         EpgSource(String n, String u, boolean b, int off) {
-            name = n; url = u; builtin = b; offsetMin = clampOffset(off);
+            name = n; url = u; builtin = b; offsetMin = clampOffset(off); autoUpdate = true;
         }
         static int clampOffset(int m) {
             if (m < -720) return -720;
@@ -96,8 +97,10 @@ final class Sources {
                 JSONArray a = new JSONArray(s);
                 for (int i = 0; i < a.length(); i++) {
                     JSONObject o = a.getJSONObject(i);
-                    out.add(new EpgSource(o.optString("n", ""), o.optString("u", ""),
-                            o.optBoolean("b", false), o.optInt("of", 0)));
+                    EpgSource es = new EpgSource(o.optString("n", ""), o.optString("u", ""),
+                            o.optBoolean("b", false), o.optInt("of", 0));
+                    es.autoUpdate = o.optBoolean("au", true);  // V10.57：缺省视为开启，兼容旧数据
+                    out.add(es);
                 }
             } catch (Throwable ignore) {}
         }
@@ -125,6 +128,7 @@ final class Sources {
                 JSONObject o = new JSONObject();
                 o.put("n", s.name); o.put("u", s.url); o.put("b", s.builtin);
                 o.put("of", s.offsetMin);   // V10.53：持久化 EPG 偏移
+                o.put("au", s.autoUpdate);  // V10.57：持久化按源自动更新开关
                 a.put(o);
             }
             sp.edit().putString(KEY_EPG, a.toString()).apply();
