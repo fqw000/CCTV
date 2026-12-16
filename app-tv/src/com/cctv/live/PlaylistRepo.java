@@ -354,6 +354,13 @@ final class PlaylistRepo {
 
     static String headersOf(String key) { return HEADERS.get(key); }
 
+    /** V10.52：当前生效列表是否有可用缓存（决定启动要不要等网络）。内置官方视为"无需等待"。 */
+    static boolean hasUsableCache(Sources.Playlist p) {
+        if (isBuiltin(p)) return true;   // 内置官方直接可用，无需联网
+        List<Channels.Ch> c = fromCache(p.url);
+        return c != null && !c.isEmpty();
+    }
+
     /** V10.50：取指定播放列表的频道（从缓存，不发网络）；内置官方返回空（不测速）。 */
     static List<Channels.Ch> channelsOf(Sources.Playlist p) {
         if (p == null || isBuiltin(p)) return new ArrayList<Channels.Ch>();

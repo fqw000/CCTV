@@ -41,7 +41,8 @@ final class SettingsScreen extends Screen {
             A_UA = 9, A_KEYS = 10, A_LINE = 11, A_KEYSOUND = 12, A_DEBUG = 13,
             A_LOGO = 14, A_CLEAR = 15, A_TMDB = 16, A_PROXY = 17, A_ADV = 18,
             A_VERSION = 19, A_CAT = 20, A_PL_REFRESH = 21,
-            A_SPEED = 22, A_HIDE_DEAD = 23, A_SPEED_ENABLE = 24;   // V10.50：频道测速 / 隐藏失效频道
+            A_SPEED = 22, A_HIDE_DEAD = 23, A_SPEED_ENABLE = 24,   // V10.50：频道测速 / 隐藏失效频道
+            A_AUTO_UPDATE = 25;   // V10.52：启动后自动静默更新
 
     private final List<Item> items = new ArrayList<Item>();
     private final List<Integer> focusables = new ArrayList<Integer>();
@@ -211,6 +212,8 @@ final class SettingsScreen extends Screen {
         row("管理播放列表", "单选生效 · 支持 m3u / m3u8 / txt 本地导入", VALUE, A_PL_MANAGE)
                 .icon = Icons.LIST;
         row("更新当前播放列表", "重新下载并校验当前播放列表后覆盖", ACTION, A_PL_REFRESH)
+                .icon = Icons.REFRESH;
+        row("自动更新资源", "启动后后台静默更新当前播放列表", TOGGLE, A_AUTO_UPDATE)
                 .icon = Icons.REFRESH;
         row("全局 User Agent", "播放列表未定义时使用", VALUE, A_UA).icon = Icons.USER;
         row("频道测速", "检测第三方线路可用性 · 显示结果 / 隐藏失效", VALUE, A_SPEED)
@@ -522,6 +525,7 @@ final class SettingsScreen extends Screen {
             case A_COLOR: return Prefs.colorful();
             case A_SPEED_ENABLE: return Prefs.speedCheck();
             case A_HIDE_DEAD: return Prefs.hideDead();
+            case A_AUTO_UPDATE: return Prefs.autoUpdate();
             default: return false;
         }
     }
@@ -1734,6 +1738,12 @@ final class SettingsScreen extends Screen {
                 Prefs.hideDead(!Prefs.hideDead());
                 act.reapplyChannelTable();
                 toast(Prefs.hideDead() ? "已隐藏测速失效频道" : "已显示全部频道");
+                break;
+            case A_AUTO_UPDATE:
+                Prefs.autoUpdate(!Prefs.autoUpdate());
+                if (Prefs.autoUpdate()) act.scheduleSilentUpdate(2000L);
+                else act.cancelSilentUpdate();
+                toast(Prefs.autoUpdate() ? "自动更新已开启 · 启动后后台静默更新" : "自动更新已关闭");
                 break;
             case A_VERSION: toast("CCTV Live V" + appVersion()); break;
             default: break;

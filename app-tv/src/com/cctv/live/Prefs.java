@@ -91,6 +91,10 @@ final class Prefs {
     static boolean hideDead() { return sp.getBoolean("hide_dead", false); }
     static void hideDead(boolean v) { sp.edit().putBoolean("hide_dead", v).apply(); }
 
+    /* V10.52：启动后自动静默更新当前生效播放列表（默认开启） */
+    static boolean autoUpdate() { return sp.getBoolean("auto_update", true); }
+    static void autoUpdate(boolean v) { sp.edit().putBoolean("auto_update", v).apply(); }
+
     /** 频道列表/播放器是否显示台标，默认开启。 */
     static boolean showLogo() { return sp.getBoolean("show_logo", true); }
     static void showLogo(boolean v) { sp.edit().putBoolean("show_logo", v).apply(); }

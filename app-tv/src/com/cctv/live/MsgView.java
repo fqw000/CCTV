@@ -29,12 +29,24 @@ final class MsgView extends View {
         setVisibility(View.GONE);
     }
 
+    /** 结果态：显示 1.8s 后消失（原有行为）。 */
     void show(String s) {
         if (s == null || s.length() == 0) return;
         text = s;
         setVisibility(View.VISIBLE);
         ui.removeCallbacks(hide);
         ui.postDelayed(hide, 1800L);
+        invalidate();
+    }
+
+    /** V10.52 过程态：常驻显示"正在…"，直到被结果 show() 替换；30s 兜底防悬挂。
+     *  视觉不变（橙色圆点 + 单行 + 32dp）。 */
+    void showProgress(String s) {
+        if (s == null || s.length() == 0) return;
+        text = s;
+        setVisibility(View.VISIBLE);
+        ui.removeCallbacks(hide);
+        ui.postDelayed(hide, 30000L);
         invalidate();
     }
 

@@ -162,23 +162,8 @@ public class MainActivity extends Activity {
         ui.postDelayed(playWatchdog, 1500);
         appStartAt = System.currentTimeMillis();
         Prefs.homeFocus(1);   // 新会话无历史：首页焦点回到「进入直播」（V10.43 首页 5 按钮：搜索在左）
-        // 播放列表异步联网解析：成功后整体替换频道表，并把在播频道按 key 重新定位。
-        final String wantedKey = currentKey();
-        PlaylistRepo.reload(new PlaylistRepo.Cb() {
-            public void onDone(boolean custom, int count, String error) {
-                if (error != null) { toast("播放列表加载失败：" + error); return; }
-                playing = Channels.indexOf(wantedKey);
-                Prefs.lastKey(wantedKey);
-                if (chScreen != null) chScreen.onEnterScreen();
-                if (guide != null) guide.onEnterScreen();
-                if (home != null) home.invalidate();
-                toast(custom ? "播放列表已生效 · " + count + " 路" : "已使用内置官方频道");
-                // V10.50：启动后对当前生效列表静默后台测速（开关开启时）
-                if (Prefs.speedCheck()) ui.postDelayed(new Runnable() {
-                    public void run() { startSpeedCheckCurrent(true); }
-                }, 2500L);
-            }
-        });
+        // V10.52：启动播放优先——缓存有效立即用缓存起播（不弹提示/不等待），缓存失效才请求列表。
+        bootstrapResources();
     }
 
     private void buildUi() {
@@ -1581,6 +1566,86 @@ public class MainActivity extends Activity {
         if (!present) reconnect();     // 当前频道被隐藏/不见了 → 换台重连
     }
 
+    /* ===== V10.52：启动编排（缓存优先起播 + 后台静默更新 + pop 过程/结果回显） ===== */
+
+    private final Runnable silentUpdateTask = new Runnable() {
+        public void run() { silentUpdateResources(); }
+    };
+
+    /**
+     * 启动资源编排：
+     * - 缓存有效 / 内置官方：Channels.ALL 已是缓存表，立即可播，不弹提示、不等待；延迟后静默更新。
+     * - 缓存失效：启动时才请求当前生效列表（过程条），拿到后立即定位可播，随后同样静默更新。
+     */
+    void bootstrapResources() {
+        Sources.Playlist p = Sources.currentPlaylist();
+        final String wantedKey = currentKey();
+        if (PlaylistRepo.hasUsableCache(p)) {
+            // 缓存有效：init() 已 applyCustom 建表，playing 已按 lastKey 定位，直接可播。
+            scheduleSilentUpdate(2500L);
+        } else {
+            // 缓存失效：必须联网拉取一次才能播，告知过程；不成功也保留内置表避免卡死。
+            if (msg != null) msg.showProgress("正在加载播放列表…");
+            PlaylistRepo.reload(new PlaylistRepo.Cb() {
+                public void onDone(boolean custom, int count, String error) {
+                    if (error != null) {
+                        if (msg != null) msg.show("播放列表加载失败：" + error);
+                        return;
+                    }
+                    playing = Channels.indexOf(wantedKey);
+                    if (playing < 0) playing = 0;
+                    Prefs.lastKey(wantedKey);
+                    if (chScreen != null) chScreen.onEnterScreen();
+                    if (guide != null) guide.onEnterScreen();
+                    if (home != null) home.invalidate();
+                    if (msg != null) msg.show(custom ? "播放列表已就绪 · " + count + " 路" : "已使用内置官方频道");
+                    scheduleSilentUpdate(2500L);
+                }
+            });
+        }
+    }
+
+    /** 延迟调度后台静默更新（可取消，避免切列表后旧任务误触发）。 */
+    void scheduleSilentUpdate(long delay) {
+        ui.removeCallbacks(silentUpdateTask);
+        if (!Prefs.autoUpdate()) return;
+        ui.postDelayed(silentUpdateTask, delay);
+    }
+
+    void cancelSilentUpdate() { ui.removeCallbacks(silentUpdateTask); }
+
+    /**
+     * 后台静默更新当前生效播放列表：校验后覆盖、失败保留；不打断播放、不重连。
+     * pop 走"过程 → 结果"两段，结果与播放列表更新用不同文案避免混淆。
+     */
+    void silentUpdateResources() {
+        Sources.Playlist p = Sources.currentPlaylist();
+        if (PlaylistRepo.isBuiltin(p)) return;   // 内置官方无需更新
+        final String wantedKey = currentKey();
+        if (msg != null) msg.showProgress("正在后台更新播放列表…");
+        PlaylistRepo.refreshCurrent(new PlaylistRepo.Cb() {
+            public void onDone(boolean custom, int count, String error) {
+                if (error != null) {
+                    if (msg != null) msg.show("已是最新 · 保留原数据");
+                    return;
+                }
+                int idx = Channels.indexOf(wantedKey);
+                playing = idx >= 0 ? idx : 0;
+                Prefs.lastKey(wantedKey);
+                if (chScreen != null) chScreen.onEnterScreen();
+                if (guide != null) guide.onEnterScreen();
+                if (home != null) home.invalidate();
+                if (msg != null) msg.show("后台更新完成 · " + count + " 路");
+                String bound = PlaylistRepo.takeBoundEpg();
+                if (bound.length() > 0) refreshEpg();
+                // V10.50：更新后静默后台测速（开关开启时）
+                if (Prefs.speedCheck()) ui.postDelayed(new Runnable() {
+                    public void run() { startSpeedCheckCurrent(true); }
+                }, 1500L);
+            }
+        });
+    }
+
     /** V10.50：隐藏失效频道开关切换后，按缓存重建频道表（含过滤）。 */
     void reapplyChannelTable() { reloadChannelsFromCache(); }
 
@@ -1608,6 +1673,7 @@ public class MainActivity extends Activity {
 
     /** V10.35：silent=true 时不弹"播放列表已生效"提示，供清除缓存等场景避免覆盖自身提示。 */
     void applyPlaylistChange(final boolean silent) {
+        cancelSilentUpdate();   // V10.52：取消启动排定的静默更新，切列表走自己的加载链路
         final String wantedKey = currentKey();
         PlaylistRepo.reload(new PlaylistRepo.Cb() {
             public void onDone(boolean custom, int count, String error) {
@@ -1676,7 +1742,7 @@ public class MainActivity extends Activity {
 
     /** 设置页「更新当前节目单」：只更新当前生效的 EPG 源，下载并校验有效后才覆盖缓存。 */
     void updateCurrentEpg() {
-        toast("正在更新当前节目单…");
+        if (msg != null) msg.showProgress("正在更新当前节目单…");
         EpgRepo.refreshCurrent(new EpgRepo.RefreshCb() {
             public void onDone(boolean ok, String message) {
                 if (ok) {
@@ -1694,7 +1760,7 @@ public class MainActivity extends Activity {
 
     /** 管理电视指南「更新所有EPG」：逐个下载全部 EPG 源，成功才覆盖各自的本地缓存。 */
     void updateAllEpg() {
-        toast("正在更新所有 EPG 源…");
+        if (msg != null) msg.showProgress("正在更新所有 EPG 源…");
         EpgRepo.refreshAll(new EpgRepo.RefreshCb() {
             public void onDone(boolean ok, String message) {
                 toast(message);
@@ -1711,7 +1777,7 @@ public class MainActivity extends Activity {
     /** 设置页「更新当前播放列表」：重新下载当前列表，解析出有效频道后才覆盖缓存。 */
     void updateCurrentPlaylist() {
         final String wantedKey = currentKey();
-        toast("正在更新当前播放列表…");
+        if (msg != null) msg.showProgress("正在更新当前播放列表…");
         PlaylistRepo.refreshCurrent(new PlaylistRepo.Cb() {
             public void onDone(boolean custom, int count, String error) {
                 if (error != null) {
@@ -1748,7 +1814,7 @@ public class MainActivity extends Activity {
 
     /** 管理播放列表「更新所有播放列表」：逐个下载，失败保留原缓存；仅当前列表变化时重连。 */
     void updateAllPlaylists() {
-        toast("正在更新所有播放列表…");
+        if (msg != null) msg.showProgress("正在更新所有播放列表…");
         PlaylistRepo.refreshAll(new PlaylistRepo.AllCb() {
             public void onDone(int ok, int fail, boolean currentUpdated, String error) {
                 if (error != null) { toast(error); return; }
