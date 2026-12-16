@@ -168,18 +168,18 @@ final class SettingsScreen extends Screen {
         items.clear(); focusables.clear();
         buildGroup = -1;
 
-        head("界面");
+        head("界面", Icons.PALETTE);
         row("焦点预热", "焦点停留即预取线路，默认开启", TOGGLE, A_PREVIEW).icon = Icons.BULB;
         row("彩色元素", "关闭后统一灰度", TOGGLE, A_COLOR).icon = Icons.PALETTE;
         row("按键音", "遥控器导航反馈音", TOGGLE, A_KEYSOUND).icon = Icons.SOUND;
 
-        head("电视指南");
+        head("电视指南", Icons.EPG);
         row("管理电视指南", "生效 / 编辑 / 删除 / 添加 EPG 源", VALUE, A_EPG_MANAGE)
                 .icon = Icons.EPG;
         row("更新当前节目单", "重新下载当前生效 EPG，校验有效后覆盖", ACTION, A_REFRESH)
                 .icon = Icons.REFRESH;
 
-        head("播放列表");
+        head("播放列表", Icons.LIST);
         row("管理播放列表", "单选生效 · 支持 m3u / m3u8 / txt 本地导入", VALUE, A_PL_MANAGE)
                 .icon = Icons.LIST;
         row("更新当前播放列表", "重新下载并校验当前播放列表后覆盖", ACTION, A_PL_REFRESH)
@@ -187,22 +187,22 @@ final class SettingsScreen extends Screen {
         row("全局 User Agent", "播放列表未定义时使用", VALUE, A_UA).icon = Icons.USER;
         row("分组与频道管理", "改名 / 合并 / 排序 / 隐藏 / 恢复默认", VALUE, A_CAT).icon = Icons.SLIDERS;
 
-        head("内置官方频道");
+        head("内置官方频道", Icons.SIGNAL);
         row("清晰度", "仅内置官方频道生效（第三方清晰度由源决定）", VALUE, A_QUALITY).icon = Icons.QUALITY;
         row("播放线路", "BK 优先 / 仅官网 · 仅内置官方频道", VALUE, A_LINE)
                 .icon = Icons.SIGNAL;
         row("播放器内核", "系统 VideoView / IJK FFmpeg · 仅内置官方频道", VALUE, A_SOFT).icon = Icons.CHIP;
 
-        head("播放");
+        head("播放", Icons.PLAY);
         row("重新连接", "强制重建当前推流", ACTION, A_RECONNECT).icon = Icons.LINK;
 
-        head("高级");
+        head("高级", Icons.SLIDERS);
         row("TMDB / 代理", "占位配置：API Key、TMDB 代理、raw 代理", VALUE, A_ADV)
                 .icon = Icons.KEY;
         row("调试信息", "关闭后 HUD 不显示运行过程信息", TOGGLE, A_DEBUG).icon = Icons.BULB;
         row("清除缓存", "EPG / 播放列表 / 台标缓存", ACTION, A_CLEAR).icon = Icons.STORAGE;
 
-        head("帮助与关于");
+        head("帮助与关于", Icons.HELP);
         row("按键功能说明", "遥控器 / 触摸操作一览", ACTION, A_KEYS).icon = Icons.HELP;
         row("版本信息", "CCTV Live 版本号与构建信息", VALUE, A_VERSION).icon = Icons.TAG;
 
@@ -226,11 +226,11 @@ final class SettingsScreen extends Screen {
         } catch (Exception e) { return "unknown"; }
     }
 
-    private void head(String title) {
+    private void head(String title, int icon) {
         buildGroup++;
         Item it = new Item();
         it.kind = HEADER; it.title = title; it.focusable = false;
-        it.group = buildGroup;
+        it.group = buildGroup; it.icon = icon;
         items.add(it);
     }
 
@@ -277,53 +277,23 @@ final class SettingsScreen extends Screen {
     private float panelX() { return Ui.panelX(getWidth()); }
     private float panelW() { return Ui.panelW(getWidth()); }
 
-    /** V10.31：内容区相对面板左右各内缩 18dp。 */
-    private float cx() { return panelX() + Ui.dpf(18); }
-    private float cw() { return panelW() - Ui.dpf(36); }
+    /** V10.48：面板内全区（左右各内缩 18dp），左栏从这里起。 */
+    private float fullX() { return panelX() + Ui.dpf(18); }
+    private float fullW() { return panelW() - Ui.dpf(36); }
+    /** V10.48：左栏分组导航宽度与间距。 */
+    private float navW() { return Math.min(Ui.dpf(176), fullW() * 0.34f); }
+    private float navGap() { return Ui.dpf(14); }
+    private float navRight() { return fullX() + navW(); }
+    /** V10.48：右栏内容区起点/宽度——所有二级页标题与内容都落在这里。 */
+    private float cx() { return navRight() + navGap(); }
+    private float cw() { return fullX() + fullW() - cx(); }
 
-    /** V10.31：按内容计算面板高度；主列表/按键说明占满最大高度。 */
+    /**
+     * V10.48：左右分栏后面板统一占满高度——左栏 7 个分组始终有稳定空间，
+     * 右栏二级页内容从顶部开始（苹果设置页范式）。
+     */
     private float contentHeightForMode() {
-        float maxH = effH() - basePanelTop();
-        if (mode == M_MAIN || mode == M_KEYS) return maxH;
-        if (mode == M_EPG || mode == M_PL) {
-            // V10.44：底部多出「更新所有EPG / 更新所有播放列表」按钮，按实际几何计算高度
-            int n = sourceCount(mode == M_EPG);
-            int extra = mode == M_EPG ? 2 : 3;
-            float needed = Ui.dpf(58 + 18) + n * Ui.dpf(50)
-                    + Ui.dpf(12 + extra * 46 + (extra - 1) * 12 + 26);
-            return Math.min(maxH, needed);
-        }
-        int rows;
-        switch (mode) {
-            case M_SRC_DETAIL:
-                rows = detailActionCount();
-                break;
-            case M_PL_EDIT:
-                rows = 5;
-                break;
-            case M_UA:
-                rows = 3; // 输入UserAgent 卡片约 84dp + 按钮行 40dp
-                break;
-            case M_CAT: {
-                int n = Math.max(1, Channels.ALL_GROUPS.size());
-                float needed = Ui.dpf(58 + 18) + n * Ui.dpf(CAT_ROW_H)
-                        + Ui.dpf(12 + CAT_BTN_H + CAT_BTN_PAD);
-                return Math.min(maxH, needed);
-            }
-            case M_FILE: {
-                int n = Math.max(3, fileEntries.size());
-                float needed = Ui.dpf(58 + 18) + n * Ui.dpf(FILE_ROW_H) + Ui.dpf(20);
-                return Math.min(maxH, needed);
-            }
-            case M_ADV:
-                rows = 3;
-                break;
-            default:
-                rows = 1;
-                break;
-        }
-        float needed = 58f + 18f + rows * 48f + 18f; // 标题栏 + 分组标题 + 行 + 底部留白
-        return Math.min(maxH, Ui.dpf(needed));
+        return effH() - basePanelTop();
     }
 
     /**
@@ -348,7 +318,7 @@ final class SettingsScreen extends Screen {
      * 返回内容区起始 y。
      */
     private float titleBar(Canvas c, String title, Paint tp) {
-        float x0 = cx(), w = cw(), top = panelTop();
+        float x0 = fullX(), w = fullW(), top = panelTop();
         // 返回箭头（橙色）
         Icons.draw(c, Icons.BACK, x0 + Ui.dpf(11), top + Ui.dpf(24),
                 Ui.dpf(15), Ui.ACCENT, 2.2f);
@@ -371,6 +341,12 @@ final class SettingsScreen extends Screen {
         Ui.rr(c, px, panelTop(), px + pw, panelBottom, Ui.dpf(16), pStroke);
         c.drawRect(px, panelBottom - Ui.dpf(16), px + pw, panelBottom, pPanel);
 
+        // V10.48：左栏分组导航在所有模式（含二级页）统一显示。
+        // 标题栏由各 draw 方法自行绘制（二级页标题各异），此处只画左栏；
+        // 左栏纵向起点固定为标题栏下方，避免与标题栏重叠。
+        float navTop = panelTop() + Ui.dpf(58);
+        drawNavColumn(c, navTop);
+
         if (mode == M_EPG) { drawSources(c, true); return; }
         if (mode == M_PL) { drawSources(c, false); return; }
         if (mode == M_SRC_DETAIL) { drawSourceDetail(c); return; }
@@ -381,53 +357,61 @@ final class SettingsScreen extends Screen {
         if (mode == M_CAT) { drawCatManage(c); return; }
         if (mode == M_FILE) { drawFilePicker(c); return; }
 
-        drawMainSplit(c);
+        // 主页标题栏（二级页已在各自 draw 内绘制）
+        float contentTop = titleBar(c, "设置", tH1);
+        drawMainMenu(c, contentTop);
     }
 
-    /** V10.48：设置主页左右分栏（苹果设置风格）——左栏分组导航，右栏当前分组子菜单。 */
-    private void drawMainSplit(Canvas c) {
-        float x0 = cx(), w = cw();
-        float contentTop = titleBar(c, "设置", tH1);
-
+    /** V10.48：左栏分组导航（含语义图标）；二级页保留显示但焦点恒落右栏。 */
+    private void drawNavColumn(Canvas c, float contentTop) {
         int gc = groupCount();
         if (mainGroup < 0) mainGroup = 0;
         if (mainGroup >= gc) mainGroup = gc - 1;
 
-        float navW = Math.min(Ui.dpf(176), w * 0.34f);
-        float gap = Ui.dpf(14);
-        float navX = x0, navRight = navX + navW;
-        float menuX = navRight + gap;
-        float menuW = x0 + w - menuX;
+        float nx = fullX(), nr = navRight();
+        float ny = contentTop + Ui.dpf(4);
+        float rowH = Ui.dpf(40);
+        float bottom = Math.min(ny + gc * rowH + Ui.dpf(6), panelBottom - Ui.dpf(16));
 
         // 两栏之间的竖直细分割线
-        c.drawRect(navRight + gap / 2f, contentTop, navRight + gap / 2f + Ui.dpf(0.7f),
+        c.drawRect(nr + navGap() / 2f, contentTop, nr + navGap() / 2f + Ui.dpf(0.7f),
                 panelBottom - Ui.dpf(16), pSep);
 
-        // ---- 左栏：分组导航卡片 ----
-        float navY = contentTop + Ui.dpf(4);
-        float navRowH = Ui.dpf(40);
-        Ui.rr(c, navX, navY, navRight, navY + gc * navRowH + Ui.dpf(6), Ui.dpf(10), pCard);
+        Ui.rr(c, nx, ny, nr, bottom, Ui.dpf(10), pCard);
         for (int g = 0; g < gc; g++) {
-            String gname = "";
+            Item h = null;
             for (int i = 0; i < items.size(); i++) {
-                Item h = items.get(i);
-                if (h.kind == HEADER && h.group == g) { gname = h.title; break; }
+                Item t = items.get(i);
+                if (t.kind == HEADER && t.group == g) { h = t; break; }
             }
-            float yy = navY + g * navRowH;
-            boolean gf = hasFocus() && mainLeft && g == mainGroup;
+            if (h == null) continue;
+            float yy = ny + g * rowH;
+            if (yy + rowH > bottom + Ui.dpf(2)) break;
+            boolean gf = hasFocus() && mode == M_MAIN && mainLeft && g == mainGroup;
             boolean gsel = g == mainGroup;
-            if (gf) Ui.rr(c, navX + Ui.dpf(3), yy + Ui.dpf(2), navRight - Ui.dpf(3),
-                    yy + navRowH - Ui.dpf(2), Ui.dpf(8), pRowF);
-            else if (gsel) Ui.rr(c, navX + Ui.dpf(3), yy + Ui.dpf(2), navRight - Ui.dpf(3),
-                    yy + navRowH - Ui.dpf(2), Ui.dpf(8), pRow);
+            if (gf) Ui.rr(c, nx + Ui.dpf(3), yy + Ui.dpf(2), nr - Ui.dpf(3),
+                    yy + rowH - Ui.dpf(2), Ui.dpf(8), pRowF);
+            else if (gsel) Ui.rr(c, nx + Ui.dpf(3), yy + Ui.dpf(2), nr - Ui.dpf(3),
+                    yy + rowH - Ui.dpf(2), Ui.dpf(8), pRow);
             Paint gp = gf ? tRowF : (gsel ? tRow : tSec);
-            Ui.textLeft(c, Ui.cut(gname, gp, navW - Ui.dpf(28)),
-                    navX + Ui.dpf(14), yy + navRowH / 2f, gp);
+            if (h.icon != 0)
+                Icons.draw(c, h.icon, nx + Ui.dpf(15), yy + rowH / 2f, Ui.dpf(13),
+                        gf ? 0xFF0A0A0B : (gsel ? Ui.ACCENT : Ui.TEXT2), 1.6f);
+            Ui.textLeft(c, Ui.cut(h.title, gp, navW() - Ui.dpf(46)),
+                    nx + Ui.dpf(28), yy + rowH / 2f, gp);
             if (g > 0)
-                c.drawRect(navX + Ui.dpf(10), yy, navRight - Ui.dpf(10), yy + Ui.dpf(0.6f), pSep);
+                c.drawRect(nx + Ui.dpf(10), yy, nr - Ui.dpf(10), yy + Ui.dpf(0.6f), pSep);
         }
+    }
 
-        // ---- 右栏：当前分组的子菜单 ----
+    /** V10.48：主页右栏——当前分组的子菜单（左栏由 drawNavColumn 统一绘制）。 */
+    private void drawMainMenu(Canvas c, float contentTop) {
+        int gc = groupCount();
+        if (mainGroup < 0) mainGroup = 0;
+        if (mainGroup >= gc) mainGroup = gc - 1;
+
+        float menuX = cx(), menuW = cw();
+
         String curTitle = "";
         for (int i = 0; i < items.size(); i++) {
             Item h = items.get(i);
