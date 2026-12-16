@@ -85,6 +85,12 @@ final class Prefs {
     static boolean debug() { return sp.getBoolean("debug", true); }
     static void debug(boolean v) { sp.edit().putBoolean("debug", v).apply(); }
 
+    /* V10.50：频道测速 / 隐藏失效频道（默认均关闭） */
+    static boolean speedCheck() { return sp.getBoolean("speed_check", false); }
+    static void speedCheck(boolean v) { sp.edit().putBoolean("speed_check", v).apply(); }
+    static boolean hideDead() { return sp.getBoolean("hide_dead", false); }
+    static void hideDead(boolean v) { sp.edit().putBoolean("hide_dead", v).apply(); }
+
     /** 频道列表/播放器是否显示台标，默认开启。 */
     static boolean showLogo() { return sp.getBoolean("show_logo", true); }
     static void showLogo(boolean v) { sp.edit().putBoolean("show_logo", v).apply(); }

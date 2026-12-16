@@ -19,7 +19,8 @@ final class SettingsScreen extends Screen {
     private static final int HEADER = 0, ROW = 1, TOGGLE = 2, VALUE = 3, ACTION = 4;
 
     private static final int M_MAIN = 0, M_EPG = 1, M_PL = 2, M_PL_EDIT = 3,
-            M_UA = 4, M_KEYS = 5, M_ADV = 6, M_SRC_DETAIL = 7, M_CAT = 8, M_FILE = 9;
+            M_UA = 4, M_KEYS = 5, M_ADV = 6, M_SRC_DETAIL = 7, M_CAT = 8, M_FILE = 9,
+            M_SPEED = 10;   // V10.50：频道测速页
     private int mode = M_MAIN;
 
     private static final class Item {
@@ -39,7 +40,8 @@ final class SettingsScreen extends Screen {
             A_RECONNECT = 5, A_SOFT = 6, A_EPG_MANAGE = 7, A_PL_MANAGE = 8,
             A_UA = 9, A_KEYS = 10, A_LINE = 11, A_KEYSOUND = 12, A_DEBUG = 13,
             A_LOGO = 14, A_CLEAR = 15, A_TMDB = 16, A_PROXY = 17, A_ADV = 18,
-            A_VERSION = 19, A_CAT = 20, A_PL_REFRESH = 21;
+            A_VERSION = 19, A_CAT = 20, A_PL_REFRESH = 21,
+            A_SPEED = 22, A_HIDE_DEAD = 23, A_SPEED_ENABLE = 24;   // V10.50：频道测速 / 隐藏失效频道
 
     private final List<Item> items = new ArrayList<Item>();
     private final List<Integer> focusables = new ArrayList<Integer>();
@@ -70,6 +72,30 @@ final class SettingsScreen extends Screen {
     private float effH() {
         return Math.max(Ui.dpf(180f), getHeight() - imeInset);
     }
+
+    /** V10.50：测速页轮询（进度刷新）；离开页面自动停止。 */
+    private void speedTick() {
+        if (speedTicking) return;
+        speedTicking = true;
+        postDelayed(speedTickRun, 200L);
+    }
+
+    private void stopSpeedTick() {
+        speedTicking = false;
+        removeCallbacks(speedTickRun);
+    }
+
+    /* V10.50：频道测速页状态 */
+    private int speedListIdx = 0;      // 当前选中的播放列表索引
+    private int speedFocus = 0;        // 0=列表选择 1=开始按钮 2=结果区
+    private final Runnable speedTickRun = new Runnable() {
+        public void run() {
+            if (mode != M_SPEED) return;
+            invalidate();
+            postDelayed(this, 200L);
+        }
+    };
+    private boolean speedTicking = false;
 
     /** V10.43：分组管理滚动与移动模式状态。 */
     private int catScroll = 0;
@@ -131,6 +157,7 @@ final class SettingsScreen extends Screen {
     private final Paint pCard = Ui.fill(0xFF2C2C2E);      // 分组卡片底（深灰）
     private final Paint pSep = Ui.fill(0x14FFFFFF);       // 行间细分割线
     private final Paint pFocusRing = Ui.stroke(Ui.ACCENT, Ui.dpf(2f)); // V10.31：当前值焦点框
+    private final Paint pRing = Ui.stroke(0xFFFFFFFF, Ui.dpf(2f));    // V10.50：测速页白色焦点框
 
     private final Paint tH1 = Ui.text(28f, Ui.ACCENT, true);   // V10.28：主标题统一橙色 28sp
     private final Paint tH2 = Ui.text(19f, Ui.ACCENT, true);   // 二级标题同主题橙
@@ -148,6 +175,7 @@ final class SettingsScreen extends Screen {
 
     void onEnterScreen() {
         act.hideUaInline();
+        stopSpeedTick();
         mode = M_MAIN;
         catMoveMode = false;
         catScroll = 0;
@@ -185,6 +213,12 @@ final class SettingsScreen extends Screen {
         row("更新当前播放列表", "重新下载并校验当前播放列表后覆盖", ACTION, A_PL_REFRESH)
                 .icon = Icons.REFRESH;
         row("全局 User Agent", "播放列表未定义时使用", VALUE, A_UA).icon = Icons.USER;
+        row("频道测速", "检测第三方线路可用性 · 显示结果 / 隐藏失效", VALUE, A_SPEED)
+                .icon = Icons.SIGNAL;
+        row("频道测速开关", "开启后启动及更新时后台静默测速", TOGGLE, A_SPEED_ENABLE)
+                .icon = Icons.BULB;
+        row("隐藏失效频道", "仅隐藏测速失败的频道 · 不删除", TOGGLE, A_HIDE_DEAD)
+                .icon = Icons.CHECKCIRCLE;
         row("分组与频道管理", "改名 / 合并 / 排序 / 隐藏 / 恢复默认", VALUE, A_CAT).icon = Icons.SLIDERS;
 
         head("内置官方频道", Icons.SIGNAL);
@@ -356,6 +390,7 @@ final class SettingsScreen extends Screen {
         if (mode == M_ADV) { drawAdv(c); return; }
         if (mode == M_CAT) { drawCatManage(c); return; }
         if (mode == M_FILE) { drawFilePicker(c); return; }
+        if (mode == M_SPEED) { drawSpeed(c); return; }
 
         // 主页标题栏（二级页已在各自 draw 内绘制）
         float contentTop = titleBar(c, "设置", tH1);
@@ -485,6 +520,8 @@ final class SettingsScreen extends Screen {
             case A_KEYSOUND: return Prefs.keySound();
             case A_DEBUG: return Prefs.debug();
             case A_COLOR: return Prefs.colorful();
+            case A_SPEED_ENABLE: return Prefs.speedCheck();
+            case A_HIDE_DEAD: return Prefs.hideDead();
             default: return false;
         }
     }
@@ -499,6 +536,7 @@ final class SettingsScreen extends Screen {
             case A_EPG_MANAGE: return Sources.currentEpg().name;
             case A_PL_MANAGE: return Sources.currentPlaylist().name;
             case A_UA: return "已设置";
+            case A_SPEED: return StreamCheck.running() ? "测速中…" : "进入";
             case A_ADV: return "配置";
             case A_VERSION: return "V" + appVersion();
             default: return it.value;
@@ -769,6 +807,141 @@ final class SettingsScreen extends Screen {
                     on ? 0xFF0A0A0B : Ui.TEXT2, 1.7f);
             Ui.textLeft(c, "恢复默认", x0 + Ui.dpf(44), by + Ui.dpf(22), on ? tRowF : tRow);
         }
+    }
+
+    /** V10.50：频道测速页——选列表 / 开始 / 进度 / 结果统计。结果由 StreamCheck 轮询刷新。 */
+    private void drawSpeed(Canvas c) {
+        float x0 = cx(), w = cw(), top = panelTop();
+        float y = titleBar(c, "频道测速", tH2);
+
+        List<Sources.Playlist> pls = Sources.playlists();
+        if (speedListIdx < 0) speedListIdx = 0;
+        if (speedListIdx >= pls.size()) speedListIdx = pls.size() - 1;
+
+        // ---- 播放列表选择行（单行，过长截断；左右键切换）----
+        float rowH = Ui.dpf(50);
+        float cy = y + Ui.dpf(10);
+        boolean listFocus = hasFocus() && speedFocus == 0;
+        Ui.rr(c, x0, cy, x0 + w, cy + rowH, Ui.dpf(10), listFocus ? pRowF : pCard);
+        if (listFocus) Ui.rr(c, x0 - Ui.dpf(2), cy - Ui.dpf(2),
+                x0 + w + Ui.dpf(2), cy + rowH + Ui.dpf(2), Ui.dpf(11), pRing);
+        Paint lp = listFocus ? tRowF : tRow;
+        Ui.textLeft(c, "播放列表", x0 + Ui.dpf(16), cy + rowH / 2f, lp);
+        Sources.Playlist cur = pls.isEmpty() ? null : pls.get(speedListIdx);
+        String lname = cur == null ? "（无）" : cur.name;
+        float nameMax = w - Ui.dpf(150);
+        Ui.textCenter(c, Ui.cut(lname, lp, nameMax), x0 + w / 2f, cy + rowH / 2f, lp);
+        Icons.draw(c, Icons.CHEVRON, x0 + Ui.dpf(22), cy + rowH / 2f, Ui.dpf(9),
+                listFocus ? 0xFF0A0A0B : Ui.TEXT3, 1.6f);
+        c.save();
+        c.translate(x0 + w - Ui.dpf(24), 0);
+        c.rotate(180f, 0, cy + rowH / 2f);
+        Icons.draw(c, Icons.CHEVRON, 0, cy + rowH / 2f, Ui.dpf(9),
+                listFocus ? 0xFF0A0A0B : Ui.TEXT3, 1.6f);
+        c.restore();
+        cy += rowH + Ui.dpf(14);
+
+        // ---- 开始测速按钮 ----
+        boolean btnFocus = hasFocus() && speedFocus == 1;
+        boolean running = StreamCheck.running();
+        float btnH = Ui.dpf(46);
+        Ui.rr(c, x0, cy, x0 + w, cy + btnH, Ui.dpf(10),
+                btnFocus ? pRowF : pCard);
+        if (btnFocus) Ui.rr(c, x0 - Ui.dpf(2), cy - Ui.dpf(2),
+                x0 + w + Ui.dpf(2), cy + btnH + Ui.dpf(2), Ui.dpf(11), pRing);
+        String btnText = running
+                ? "停止测速（" + StreamCheck.progressDone() + "/" + StreamCheck.progressTotal() + "）"
+                : "开始测速";
+        Ui.textCenter(c, btnText, x0 + w / 2f, cy + btnH / 2f, btnFocus ? tRowF : tRow);
+        cy += btnH + Ui.dpf(18);
+
+        // ---- 进度 / 结果 ----
+        String tag = StreamCheck.listTag(cur == null ? null : cur.url);
+        long last = StreamCheck.lastCheckAt(tag);
+        int total = StreamCheck.progressTotal();
+        int done = StreamCheck.progressDone();
+        int alive = StreamCheck.progressAlive();
+        int dead = StreamCheck.progressDead();
+
+        c.drawText("测速结果", x0 + Ui.dpf(2), cy + Ui.dpf(10), tSec);
+        cy += Ui.dpf(22);
+        float cardH = Ui.dpf(126);
+        Ui.rr(c, x0, cy, x0 + w, cy + cardH, Ui.dpf(10), pCard);
+
+        if (running && total > 0) {
+            float pct = (float) done / total;
+            float barY = cy + Ui.dpf(18);
+            Ui.rr(c, x0 + Ui.dpf(16), barY, x0 + w - Ui.dpf(16), barY + Ui.dpf(7),
+                    Ui.dpf(3.5f), pTrack);
+            if (pct > 0) Ui.rr(c, x0 + Ui.dpf(16), barY,
+                    x0 + Ui.dpf(16) + (w - Ui.dpf(32)) * pct, barY + Ui.dpf(7),
+                    Ui.dpf(3.5f), pTrackOn);
+            Ui.textLeft(c, "进度 " + done + " / " + total, x0 + Ui.dpf(16),
+                    barY + Ui.dpf(28), tBody);
+            String pctText = Math.round(pct * 100) + "%";
+            c.drawText(pctText, x0 + w - Ui.dpf(16) - tBody.measureText(pctText),
+                    barY + Ui.dpf(28), tBody);
+            Ui.textLeft(c, "可用 " + alive, x0 + Ui.dpf(16), barY + Ui.dpf(52),
+                    Ui.text(11f, 0xFF5AD67D, false));
+            Ui.textLeft(c, "失效 " + dead, x0 + w / 2f, barY + Ui.dpf(52),
+                    Ui.text(11f, 0xFFFF8A70, false));
+        } else if (last > 0) {
+            // 从结果 Map 汇总该列表频道（按当前表 key 集合）
+            int a = 0, d = 0, n = 0;
+            List<Channels.Ch> chans = PlaylistRepo.channelsOf(cur);
+            for (int i = 0; i < chans.size(); i++) {
+                StreamCheck.Result r = StreamCheck.resultOf(chans.get(i).key);
+                if (r == null || r.status == StreamCheck.NONE) continue;
+                n++;
+                if (r.status == StreamCheck.ALIVE) a++; else d++;
+            }
+            Ui.textLeft(c, "已检测 " + n + " 路", x0 + Ui.dpf(16), cy + Ui.dpf(44), tBody);
+            Ui.textLeft(c, "可用 " + a, x0 + Ui.dpf(16), cy + Ui.dpf(72),
+                    Ui.text(13f, 0xFF5AD67D, true));
+            Ui.textLeft(c, "失效 " + d, x0 + w / 2f, cy + Ui.dpf(72),
+                    Ui.text(13f, 0xFFFF8A70, true));
+            Ui.textLeft(c, "检测时间 " + timeText(last), x0 + Ui.dpf(16), cy + Ui.dpf(102), tDesc);
+        } else {
+            Ui.textCenter(c, "尚未测速，点击「开始测速」", x0 + w / 2f,
+                    cy + cardH / 2f, tDesc);
+        }
+    }
+
+    private String timeText(long millis) {
+        if (millis <= 0) return "—";
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat(
+                "MM-dd HH:mm", java.util.Locale.US);
+        return f.format(new java.util.Date(millis));
+    }
+
+    /** V10.50：从测速页选中列表启动测速；完成弹窗由回调处理（退出页面也继续）。 */
+    private void startSpeedFromPage() {
+        List<Sources.Playlist> pls = Sources.playlists();
+        if (speedListIdx < 0 || speedListIdx >= pls.size()) return;
+        Sources.Playlist p = pls.get(speedListIdx);
+        List<Channels.Ch> chans;
+        String headerSpec;
+        if (Sources.plSel() == speedListIdx) {
+            // 当前生效列表：直接用活动表 + 已注入的 header
+            chans = Channels.ALL;
+            headerSpec = null;   // 由 StreamCheck 按 key 取 PlaylistRepo.headersOf
+        } else {
+            chans = PlaylistRepo.channelsOf(p);
+            headerSpec = PlaylistRepo.headersOf(p);
+        }
+        final Sources.Playlist fp = p;
+        String tag = StreamCheck.listTag(p.url);
+        StreamCheck.check(chans, tag, false, headerSpec, null,
+                new StreamCheck.DoneCb() {
+                    public void onDone(int alive, int dead, int total) {
+                        String msg = "测速完成 · " + fp.name + "：可用 " + alive
+                                + " / 失效 " + dead + (total == 0 ? "（无可测频道）" : "");
+                        toast(msg);
+                        if (Prefs.hideDead()) act.reapplyChannelTable();
+                        invalidate();
+                    }
+                });
+        toast("开始测速 · " + p.name);
     }
 
     private void drawAdv(Canvas c) {
@@ -1175,6 +1348,8 @@ final class SettingsScreen extends Screen {
                 case M_FILE:
                     fileUp();
                     break;
+                case M_SPEED:
+                    stopSpeedTick(); mode = M_MAIN; build(); break;   // 测速任务后台继续
                 default: mode = M_MAIN; build(); break;
             }
             invalidate(); return true;
@@ -1239,6 +1414,27 @@ final class SettingsScreen extends Screen {
                 }
             } else {
                 cancelPendingRename();
+            }
+            invalidate(); return true;
+        }
+        if (mode == M_SPEED) {
+            int n = Sources.playlists().size();
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                speedFocus = speedFocus <= 0 ? 0 : speedFocus - 1;
+            } else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                speedFocus = Math.min(1, speedFocus + 1);
+            } else if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && speedFocus == 0) {
+                speedListIdx = Math.max(0, speedListIdx - 1);
+            } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && speedFocus == 0) {
+                speedListIdx = Math.min(Math.max(0, n - 1), speedListIdx + 1);
+            } else if (isConfirm(keyCode)) {
+                if (e != null && e.getRepeatCount() > 0) return true;
+                if (StreamCheck.running()) {
+                    StreamCheck.cancel();
+                    toast("正在停止测速…");
+                } else {
+                    startSpeedFromPage();
+                }
             }
             invalidate(); return true;
         }
@@ -1523,6 +1719,22 @@ final class SettingsScreen extends Screen {
             case A_ADV: sel = 0; mode = M_ADV; break;
             case A_KEYS: mode = M_KEYS; break;
             case A_CAT: sel = 0; mode = M_CAT; break;
+            case A_SPEED:
+                speedListIdx = Sources.plSel();
+                speedFocus = 0;
+                mode = M_SPEED;
+                speedTick();   // 进入时启动轮询，测速页离开会自动停止
+                break;
+            case A_SPEED_ENABLE:
+                Prefs.speedCheck(!Prefs.speedCheck());
+                toast(Prefs.speedCheck() ? "频道测速已开启 · 后台自动检测" : "频道测速已关闭");
+                if (Prefs.speedCheck()) act.startSpeedCheckCurrent(true);
+                break;
+            case A_HIDE_DEAD:
+                Prefs.hideDead(!Prefs.hideDead());
+                act.reapplyChannelTable();
+                toast(Prefs.hideDead() ? "已隐藏测速失效频道" : "已显示全部频道");
+                break;
             case A_VERSION: toast("CCTV Live V" + appVersion()); break;
             default: break;
         }

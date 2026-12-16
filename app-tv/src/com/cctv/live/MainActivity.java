@@ -135,6 +135,7 @@ public class MainActivity extends Activity {
         PlaylistRepo.init(this); // V10.27：按当前播放列表构建活动频道表
         LogoRepo.init(this);
         EpgRepo.init(this);
+        StreamCheck.init(this);   // V10.50：频道测速结果持久化
         EpgRepo.setListener(new EpgRepo.Cb() {
             public void onLoaded(String channel) {
                 if (home != null) home.invalidate();
@@ -172,6 +173,10 @@ public class MainActivity extends Activity {
                 if (guide != null) guide.onEnterScreen();
                 if (home != null) home.invalidate();
                 toast(custom ? "播放列表已生效 · " + count + " 路" : "已使用内置官方频道");
+                // V10.50：启动后对当前生效列表静默后台测速（开关开启时）
+                if (Prefs.speedCheck()) ui.postDelayed(new Runnable() {
+                    public void run() { startSpeedCheckCurrent(true); }
+                }, 2500L);
             }
         });
     }
@@ -1576,6 +1581,28 @@ public class MainActivity extends Activity {
         if (!present) reconnect();     // 当前频道被隐藏/不见了 → 换台重连
     }
 
+    /** V10.50：隐藏失效频道开关切换后，按缓存重建频道表（含过滤）。 */
+    void reapplyChannelTable() { reloadChannelsFromCache(); }
+
+    /** V10.50：对当前生效播放列表做后台测速（silent=true 不弹过程提示）。 */
+    void startSpeedCheckCurrent(final boolean silent) {
+        if (StreamCheck.running()) return;
+        final Sources.Playlist p = Sources.currentPlaylist();
+        if (Sources.isBuiltinUrl(p.url)) return;   // 内置官方频道不测速
+        List<Channels.Ch> chans = Channels.ALL;
+        String tag = StreamCheck.listTag(p.url);
+        StreamCheck.check(chans, tag, silent, null, null,
+                new StreamCheck.DoneCb() {
+                    public void onDone(int alive, int dead, int total) {
+                        if (total == 0) return;
+                        if (!silent) toast("测速完成：可用 " + alive + " / 失效 " + dead);
+                        if (Prefs.hideDead()) reapplyChannelTable();
+                        if (settings != null) settings.invalidate();
+                        if (chScreen != null) chScreen.invalidate();
+                    }
+                });
+    }
+
     /** 设置页切换播放列表后立即生效。 */
     void applyPlaylistChange() { applyPlaylistChange(false); }
 
@@ -1612,6 +1639,10 @@ public class MainActivity extends Activity {
                     toast("已绑定列表自带 EPG · " + bound);
                     refreshEpg();
                 }
+                // V10.50：列表更新后对当前生效列表静默后台测速（仅对当前列表）
+                if (Prefs.speedCheck()) ui.postDelayed(new Runnable() {
+                    public void run() { startSpeedCheckCurrent(true); }
+                }, 2000L);
             }
         });
     }
@@ -1621,6 +1652,7 @@ public class MainActivity extends Activity {
         EpgRepo.clearAll();
         PlaylistRepo.clearCache();
         LogoRepo.clearCache();
+        StreamCheck.clearAll();   // V10.50：清除缓存时一并清除测速结果
         Http.clearDns();
         // V10.35：reload 走静默模式，避免其回调的"播放列表已生效"覆盖"缓存已清除"提示。
         applyPlaylistChange(true);
@@ -1706,6 +1738,10 @@ public class MainActivity extends Activity {
                     toast("已绑定列表自带 EPG · " + bound);
                     refreshEpg();
                 }
+                // V10.50：更新当前列表后静默后台测速
+                if (Prefs.speedCheck()) ui.postDelayed(new Runnable() {
+                    public void run() { startSpeedCheckCurrent(true); }
+                }, 2000L);
             }
         });
     }
@@ -1730,6 +1766,10 @@ public class MainActivity extends Activity {
                         playErr = 0; Diag.reset(); reconnect();
                     }
                 }
+                // V10.50：更新所有列表后也仅对当前使用的列表静默测速
+                if (Prefs.speedCheck()) ui.postDelayed(new Runnable() {
+                    public void run() { startSpeedCheckCurrent(true); }
+                }, 2000L);
             }
         });
     }

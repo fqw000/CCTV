@@ -61,6 +61,7 @@ final class ChannelScreen extends Screen {
     private final Paint tName = Ui.text(11.5f, Ui.TEXT, true);
     private final Paint tProg = Ui.text(9f, 0xFF9E9EA3, false);
     private final Paint tBadge = Ui.text(8.5f, 0xFFFFB4A3, true);
+    private final Paint tSpeed = Ui.text(8.5f, 0xFF5AD67D, true);   // V10.50：测速可用=绿色
 
     ChannelScreen(MainActivity a) {
         super(a);
@@ -379,6 +380,16 @@ final class ChannelScreen extends Screen {
         boolean airing = ch.key.equals(act.playingChannel().key);
         float textW = w - Ui.dpf(22) - (airing ? Ui.dpf(14) : 0);
         Ui.textLeft(c, Ui.cut(prog, tProg, textW), x + Ui.dpf(12), y + h - Ui.dpf(13), tProg);
+
+        // V10.50：测速结果——仅可用频道显示绿色延迟，统一绿色。
+        if (Prefs.speedCheck()) {
+            StreamCheck.Result sr = StreamCheck.resultOf(ch.key);
+            if (sr != null && sr.status == StreamCheck.ALIVE) {
+                String speed = sr.label();
+                float sw = tSpeed.measureText(speed);
+                Ui.textLeft(c, speed, x + w - Ui.dpf(10) - sw, y + Ui.dpf(27), tSpeed);
+            }
+        }
 
         if (airing) {
             c.drawCircle(x + w - Ui.dpf(13), y + h - Ui.dpf(13), Ui.dpf(2.2f), pLiveDot);

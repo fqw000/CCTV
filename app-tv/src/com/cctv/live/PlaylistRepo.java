@@ -291,6 +291,27 @@ final class PlaylistRepo {
         }
         ChannelEdit.Groups g = ChannelEdit.buildGroups(rawCats);
         List<Channels.Ch> ov = ChannelEdit.applyChannels(raw, g);
+        // V10.50：隐藏失效频道——只隐藏不删除，关开关后重新 apply 即全显。
+        if (Prefs.hideDead()) {
+            List<Channels.Ch> kept = new ArrayList<Channels.Ch>();
+            for (int i = 0; i < ov.size(); i++) {
+                Channels.Ch c = ov.get(i);
+                StreamCheck.Result r = StreamCheck.resultOf(c.key);
+                // 未测过 / 可用 / 内置官方频道 一律保留；仅隐藏明确测速失败的第三方频道
+                if (r == null || r.status == StreamCheck.NONE || r.status == StreamCheck.ALIVE
+                        || !c.custom) {
+                    kept.add(c);
+                }
+            }
+            if (!kept.isEmpty()) {
+                for (int i = 0; i < kept.size(); i++) {
+                    Channels.Ch c = kept.get(i);
+                    ov.set(i, new Channels.Ch(i + 1, c.key, c.name, c.tag, c.cat, c.color,
+                            c.logo, c.stream, c.epgId, c.custom, c.catchup, c.catchupDays, c.urls));
+                }
+                while (ov.size() > kept.size()) ov.remove(ov.size() - 1);
+            }
+        }
         List<String> cats = new ArrayList<String>();
         cats.add(Channels.CAT_FAV);
         cats.add(Channels.CAT_ALL);
@@ -332,6 +353,18 @@ final class PlaylistRepo {
     }
 
     static String headersOf(String key) { return HEADERS.get(key); }
+
+    /** V10.50：取指定播放列表的频道（从缓存，不发网络）；内置官方返回空（不测速）。 */
+    static List<Channels.Ch> channelsOf(Sources.Playlist p) {
+        if (p == null || isBuiltin(p)) return new ArrayList<Channels.Ch>();
+        List<Channels.Ch> c = fromCache(p.url);
+        return c == null ? new ArrayList<Channels.Ch>() : c;
+    }
+
+    /** V10.50：取指定播放列表的请求头规格串（UA/Referer/自定义）。 */
+    static String headersOf(Sources.Playlist p) {
+        return p == null ? "" : buildHeaders(p);
+    }
 
     static boolean custom(String key) {
         Channels.Ch c = Channels.byKey(key);
