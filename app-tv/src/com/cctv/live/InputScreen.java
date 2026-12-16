@@ -318,6 +318,13 @@ final class InputScreen extends FrameLayout {
         showAndIme();
     }
 
+    /** V10.55：单字段弹窗，输入框上方提示文字自定义（Header 编辑页显示格式说明，其余字段可传 null 走隐藏）。 */
+    void openWithHint(String t, String initial, String validateType, String hint, Cb callback) {
+        boolean hasHint = hint != null && hint.length() > 0;
+        open(t, initial, validateType, null, callback, hasHint);
+        if (hasHint) label1.setText(hint);
+    }
+
     /** 双字段模式：名称 + URL，同一页面（UHF 表单）。 */
     void openPair(String t, String nInit, String uInit, Cb2 callback) {
         pairMode = true;

@@ -2,6 +2,7 @@ package com.cctv.live;
 
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.view.KeyEvent;
 
 import java.io.File;
@@ -54,6 +55,13 @@ final class SettingsScreen extends Screen {
     private boolean mainLeft = false;   // true=焦点在左栏分组，false=焦点在右栏菜单项
 
     private int sel = 0;
+    /** V10.55：源管理页（管理播放列表 / 管理电视指南）整体滚动偏移，源行与按钮一起滚。 */
+    private float srcScroll = 0;
+    /** V10.55：按键功能说明页滚动偏移（内容超高时上下键浏览）。 */
+    private float keysScroll = 0;
+    private float keysMaxScroll = 0;
+    private float[] keysRowTops = null;   // 各组卡片的自然顶部，用于整行吸附
+    private int keysRow = 0;              // 当前浏览到的组行索引
     private int editingIndex = 0;
     /** V10.29：源详情页状态。 */
     private boolean detailEpg = false;   // true=EPG 源详情，false=播放列表详情
@@ -549,7 +557,8 @@ final class SettingsScreen extends Screen {
             case A_CAT: return "管理";
             case A_EPG_MANAGE: return Sources.currentEpg().name;
             case A_PL_MANAGE: return Sources.currentPlaylist().name;
-            case A_UA: return "已设置";
+            // V10.55：右侧直接显示实际 UA 内容（过长由 Ui.cut 统一截断）
+            case A_UA: return Sources.globalUa();
             case A_SPEED: return StreamCheck.running() ? "测速中…" : "进入";
             case A_ADV: return "配置";
             case A_VERSION: return "V" + appVersion();
@@ -566,11 +575,35 @@ final class SettingsScreen extends Screen {
         float y = titleBar(c, epg ? "管理电视指南" : "管理播放列表", tH2);
         int n = sourceCount(epg);
 
-        // 分组卡片：我的 EPG 源 / 我的播放列表
-        c.drawText(epg ? "我的 EPG 源" : "我的播放列表", x0 + Ui.dpf(2), y + Ui.dpf(12), tSec);
-        float cardTop = y + Ui.dpf(18);
-        float rowH = Ui.dpf(50);
+        // 底部操作按钮（独立卡片行）：添加 / 本地导入（仅播放列表）/ 更新所有 / 清除缓存（仅EPG）
+        String[] btnLabels;
+        int[] btnIcons;
+        if (epg) {
+            // V10.55：更新所有EPG 下方增加「清除EPG缓存」按钮，只清 EPG 缓存
+            btnLabels = new String[]{"添加 EPG 源", "更新所有EPG", "清除EPG缓存"};
+            btnIcons = new int[]{Icons.PLUS, Icons.REFRESH, Icons.STORAGE};
+        } else {
+            btnLabels = new String[]{"添加播放列表", "从本地文件导入播放列表", "更新所有播放列表"};
+            btnIcons = new int[]{Icons.PLUS, Icons.FOLDER, Icons.REFRESH};
+        }
+
+        // V10.55：整体滚动容器——源行与底部按钮保持正常尺寸，一起滚动。
+        // 内容顶部基准 = titleBar 返回 y；可视区 = [y, panelBottom-内边距]。
+        float viewTop = y;
+        float viewBot = panelBottom - Ui.dpf(12);
+        float rowH = Ui.dpf(SRC_ROW_H), btnH = Ui.dpf(SRC_BTN_H), btnGap = Ui.dpf(SRC_BTN_GAP);
+        // 内容自然坐标（向下累加），绘制时统一减 srcScroll
+        float cardTopBase = y + Ui.dpf(28);          // 第 0 个源行的顶部（未减滚动）
+        srcEnsureVisible(cardTopBase, viewTop, viewBot);
+
+        float secY = y + Ui.dpf(10) - srcScroll;      // 分组标题
+        float cardTop = cardTopBase - srcScroll;      // 源卡片顶
         float cardBot = cardTop + n * rowH;
+
+        c.save();
+        c.clipRect(x0 - Ui.dpf(2), viewTop, x0 + w + Ui.dpf(2), viewBot);
+
+        c.drawText(epg ? "我的 EPG 源" : "我的播放列表", x0 + Ui.dpf(2), secY + Ui.dpf(12), tSec);
         Ui.rr(c, x0, cardTop, x0 + w, cardBot, Ui.dpf(10), pCard);
 
         for (int i = 0; i < n; i++) {
@@ -609,26 +642,23 @@ final class SettingsScreen extends Screen {
             }
         }
 
-        // 底部操作按钮（独立卡片行）：添加 / 本地导入（仅播放列表）/ 更新所有
-        String[] btnLabels;
-        int[] btnIcons;
-        if (epg) {
-            btnLabels = new String[]{"添加 EPG 源", "更新所有EPG"};
-            btnIcons = new int[]{Icons.PLUS, Icons.REFRESH};
-        } else {
-            btnLabels = new String[]{"添加播放列表", "从本地文件导入播放列表", "更新所有播放列表"};
-            btnIcons = new int[]{Icons.PLUS, Icons.FOLDER, Icons.REFRESH};
-        }
+        // 底部操作按钮：紧随源列表，一起滚动
         float btnY = cardBot + Ui.dpf(12);
         for (int k = 0; k < btnLabels.length; k++) {
             boolean bf = hasFocus() && sel == n + k;
-            Ui.rr(c, x0, btnY, x0 + w, btnY + Ui.dpf(46), Ui.dpf(10), bf ? pRowF : pCard);
-            Icons.draw(c, btnIcons[k], x0 + Ui.dpf(22), btnY + Ui.dpf(23), Ui.dpf(15),
+            Ui.rr(c, x0, btnY, x0 + w, btnY + btnH, Ui.dpf(10), bf ? pRowF : pCard);
+            Icons.draw(c, btnIcons[k], x0 + Ui.dpf(22), btnY + btnH / 2f, Ui.dpf(15),
                     bf ? 0xFF0A0A0B : Ui.ACCENT, 2f);
-            Ui.textLeft(c, btnLabels[k], x0 + Ui.dpf(44), btnY + Ui.dpf(23),
+            Ui.textLeft(c, btnLabels[k], x0 + Ui.dpf(44), btnY + btnH / 2f,
                     bf ? tRowF : tRow);
-            btnY += Ui.dpf(46) + Ui.dpf(12);
+            btnY += btnH + btnGap;
         }
+        c.restore();
+
+        // V10.55：可滚方向显示橙色小箭头（源管理页内容超高时）
+        float srcTotal = (btnY - btnGap) - (y + Ui.dpf(10));
+        float srcMax = Math.max(0f, srcTotal - (viewBot - viewTop));
+        drawScrollArrows(c, x0 + w, viewTop, viewBot, srcScroll, srcMax);
     }
 
     /** V10.29：源详情页——UHF 式操作列表（生效/编辑/刷新或管理/删除）。 */
@@ -722,7 +752,7 @@ final class SettingsScreen extends Screen {
             c.drawText(labels[i], x0 + Ui.dpf(16), y + Ui.dpf(18), tp);
             c.drawText(Ui.cut(v, dp, w - Ui.dpf(160)), x0 + Ui.dpf(16), y + Ui.dpf(37), dp);
         }
-        Ui.drawTextTop(c, "Header 格式：Name: Value，多条用 | 分隔", x0, panelBottom - Ui.dpf(20), tBody);
+        // V10.55：Header 格式提示已移到「自定义 Header」编辑弹窗的输入框上方，详情页不再重复显示
     }
 
     /** V10.31：User Agent 页内输入——输入框即卡片，下方“确定 / 恢复默认”。 */
@@ -988,7 +1018,7 @@ final class SettingsScreen extends Screen {
             c.drawText(labels[i], x0 + Ui.dpf(16), y + Ui.dpf(18), tp);
             c.drawText(Ui.cut(v, dp, w - Ui.dpf(160)), x0 + Ui.dpf(16), y + Ui.dpf(37), dp);
         }
-        Ui.drawTextTop(c, "raw 代理用于 raw.githubusercontent.com 地址，可留空", x0, panelBottom - Ui.dpf(20), tBody);
+        // V10.55：raw 代理提示已移到「raw 代理地址」编辑弹窗的输入框上方，此处不再显示
     }
 
     /* ==================== V10.43 分组与频道管理 ==================== */
@@ -1308,32 +1338,56 @@ final class SettingsScreen extends Screen {
         // V10.28：标签宽度随文字自适应、正文裁切到剩余宽度、卡片高度按行数算，
         // 解决「文字溢出标签、内部背景溢出父面板」。
         Paint tKeyTag = Ui.text(9.5f, 0xFF0A0A0B, true);
-        float y = y0 + Ui.dpf(8);
-        float bottomLimit = panelBottom - Ui.dpf(14);
+        float viewTop = y0 + Ui.dpf(4);
+        float viewBot = panelBottom - Ui.dpf(14);
+
+        // V10.55：先按自然行高算总内容高度 + 记录各组行顶（供整行吸附），得出可滚动范围
+        float totalH = 0f;
+        keysRowTops = new float[groups.length];
+        for (int gi = 0; gi < groups.length; gi++) {
+            int lineN = Math.min(2, groups[gi][1].split("\\n").length);
+            keysRowTops[gi] = Ui.dpf(8) + totalH;
+            totalH += Ui.dpf(9 + 15 * lineN + 8) + Ui.dpf(4);
+        }
+        keysMaxScroll = Math.max(0f, totalH - (viewBot - viewTop));
+        if (keysScroll < 0) keysScroll = 0;
+        if (keysScroll > keysMaxScroll) keysScroll = keysMaxScroll;
+
+        c.save();
+        c.clipRect(x0 - Ui.dpf(2), viewTop, x0 + w + Ui.dpf(2), viewBot);
+        float y = y0 + Ui.dpf(8) - keysScroll;
         for (String[] g : groups) {
             String[] lines = g[1].split("\\n");
             int lineN = Math.min(2, lines.length);
             float cardH = Ui.dpf(9 + 15 * lineN + 8);
-            if (y + cardH > bottomLimit) break;
             Ui.rr(c, x0, y, x0 + w, y + cardH, Ui.dpf(8), pCard);
+            // V10.55：以卡片垂直中心为基准，标签与正文都垂直居中
+            float cy = y + cardH / 2f;
 
-            // 标签：宽度按文字度量，最多占卡片 34%
+            // 标签：宽度按文字度量，最多占卡片 34%，框与文字均相对 cy 居中
             float maxTagW = w * 0.34f;
             String tagText = Ui.cut(g[0], tKeyTag, maxTagW - Ui.dpf(12));
             float tagW = Math.min(maxTagW, tKeyTag.measureText(tagText) + Ui.dpf(14));
-            Ui.rr(c, x0 + Ui.dpf(10), y + Ui.dpf(9), x0 + Ui.dpf(10) + tagW,
-                    y + Ui.dpf(9) + Ui.dpf(19), Ui.dpf(6), pAccent);
-            Ui.textCenter(c, tagText, x0 + Ui.dpf(10) + tagW / 2f,
-                    y + Ui.dpf(9) + Ui.dpf(9.5f), tKeyTag);
+            float tagTop = cy - Ui.dpf(9.5f);
+            Ui.rr(c, x0 + Ui.dpf(10), tagTop, x0 + Ui.dpf(10) + tagW,
+                    tagTop + Ui.dpf(19), Ui.dpf(6), pAccent);
+            // Ui.textCenter 的 cy 即文字块垂直中心，直接传卡片中心（内建 FontMetrics 居中）
+            Ui.textCenter(c, tagText, x0 + Ui.dpf(10) + tagW / 2f, cy, tKeyTag);
 
-            // 正文：从标签右侧 + 间距开始，裁切到卡片右边界内
+            // 正文：从标签右侧 + 间距开始，按行组整体垂直居中；裁切到卡片右边界内
             float textX = x0 + Ui.dpf(10) + tagW + Ui.dpf(10);
             float textW = x0 + w - Ui.dpf(12) - textX;
-            for (int i = 0; i < lineN; i++)
-                c.drawText(Ui.cut(lines[i], tBody, textW), textX,
-                        y + Ui.dpf(15 + i * 15), tBody);
+            for (int i = 0; i < lineN; i++) {
+                float baseline = lineN == 1 ? cy + Ui.dpf(4)
+                        : cy + Ui.dpf(-6 + i * 15);
+                c.drawText(Ui.cut(lines[i], tBody, textW), textX, baseline, tBody);
+            }
             y += cardH + Ui.dpf(4);
         }
+        c.restore();
+
+        // V10.55：可滚方向显示橙色小箭头
+        drawScrollArrows(c, x0 + w, viewTop, viewBot, keysScroll, keysMaxScroll);
     }
 
     private void ensureVisible() {
@@ -1346,6 +1400,72 @@ final class SettingsScreen extends Screen {
         if (top < listTop()) scroll -= (listTop() - top);
         if (bottom > H - Ui.dpf(24)) scroll += (bottom - (H - Ui.dpf(24)));
         if (scroll < 0) scroll = 0;
+    }
+
+    /** V10.55：源管理页行高（源行/按钮统一常量，供绘制与滚动计算共用）。 */
+    private static final float SRC_ROW_H = 50f, SRC_BTN_H = 46f, SRC_BTN_GAP = 12f;
+
+    /** 焦点项在内容中的自然 top（未减滚动），sel<n 为源行，否则为按钮。 */
+    private float srcItemTop(int index, boolean epg, float contentTop) {
+        if (index < sourceCount(epg)) return contentTop + index * Ui.dpf(SRC_ROW_H);
+        int n = sourceCount(epg);
+        int k = index - n;   // 按钮序号
+        float srcBlock = contentTop + n * Ui.dpf(SRC_ROW_H) + Ui.dpf(12);
+        return srcBlock + k * (Ui.dpf(SRC_BTN_H) + Ui.dpf(SRC_BTN_GAP));
+    }
+
+    /* ---- V10.55：通用像素滚动工具（所有「内容大于可视高度」的页面共用） ---- */
+
+    /**
+     * 把一个自然坐标下的项 [itemTop, itemTop+itemH] 滚入可视区 [viewTop, viewBot]。
+     * @param cur 当前滚动偏移（px）
+     * @return 调整后的滚动偏移，恒 >= 0
+     */
+    private static float scrollIntoView(float cur, float itemTop, float itemH,
+                                         float viewTop, float viewBot) {
+        float top = itemTop - cur;
+        if (top < viewTop) cur -= (viewTop - top);
+        if (top + itemH > viewBot) cur += (top + itemH - viewBot);
+        if (cur < 0) cur = 0;
+        return cur;
+    }
+
+    /** V10.55：画一个橙色实心小三角箭头（up=true 朝上，否则朝下）。 */
+    private void drawTriArrow(Canvas c, float cx, float cy, boolean up, float size) {
+        Path p = new Path();
+        if (up) {
+            p.moveTo(cx, cy - size);
+            p.lineTo(cx - size, cy + size * 0.7f);
+            p.lineTo(cx + size, cy + size * 0.7f);
+        } else {
+            p.moveTo(cx, cy + size);
+            p.lineTo(cx - size, cy - size * 0.7f);
+            p.lineTo(cx + size, cy - size * 0.7f);
+        }
+        p.close();
+        c.drawPath(p, Ui.fill(Ui.ACCENT));
+    }
+
+    /** V10.55：可滚方向上在右缘显示橙色小箭头（上/下），替代滚动条；不可滚方向不显示。 */
+    private void drawScrollArrows(Canvas c, float rightX, float viewTop, float viewBot,
+                                  float scroll, float maxScroll) {
+        float s = Ui.dpf(5);
+        float ax = rightX - Ui.dpf(4);
+        if (scroll > Ui.dpf(1)) drawTriArrow(c, ax, viewTop + Ui.dpf(10), true, s);
+        if (scroll < maxScroll - Ui.dpf(1)) drawTriArrow(c, ax, viewBot - Ui.dpf(10), false, s);
+    }
+
+    /** 源管理页整体滚动——焦点项（源或按钮）滚入可视区，源与按钮一起滚。
+     *  @param contentTop 第 0 个源行的自然顶部（内容基准）
+     *  @param viewTop/viewBot 可视区上下边界 */
+    private void srcEnsureVisible(float contentTop, float viewTop, float viewBot) {
+        if (sel < 0) return;
+        // V10.55：焦点回到第 0 项时强制滚到顶，让分组标题「我的EPG源/我的播放列表」完整露出
+        if (sel == 0) { srcScroll = 0; return; }
+        int n = sourceCount(mode == M_EPG);
+        float itemTop = srcItemTop(sel, mode == M_EPG, contentTop);
+        float itemH = Ui.dpf(sel < n ? SRC_ROW_H : SRC_BTN_H);
+        srcScroll = scrollIntoView(srcScroll, itemTop, itemH, viewTop, viewBot);
     }
 
     /* ==================== 按键 ==================== */
@@ -1477,7 +1597,19 @@ final class SettingsScreen extends Screen {
             invalidate(); return true;
         }
         if (mode == M_KEYS || mode == M_ADV) {
-            if (mode == M_KEYS) return true;
+            if (mode == M_KEYS) {
+                // V10.55：按整行滚动浏览（行顶吸附），保证滚到顶/底时文字完整不被裁
+                int rows = keysRowTops == null ? 0 : keysRowTops.length;
+                if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) keysRow++;
+                else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) keysRow--;
+                else if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER) keysRow = 0;
+                if (keysRow < 0) keysRow = 0;
+                if (rows > 0 && keysRow > rows - 1) keysRow = rows - 1;
+                if (rows > 0) keysScroll = keysRowTops[keysRow] - Ui.dpf(8);
+                if (keysScroll < 0) keysScroll = 0;
+                if (keysScroll > keysMaxScroll) keysScroll = keysMaxScroll;
+                invalidate(); return true;
+            }
             int n = mode == M_ADV ? 3 : 1;
             if (isConfirm(keyCode)) editAdv(sel);
             else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) sel = Math.max(0, sel - 1);
@@ -1493,8 +1625,8 @@ final class SettingsScreen extends Screen {
         if (mode == M_EPG || mode == M_PL) {
             boolean epg = mode == M_EPG;
             int n = sourceCount(epg);
-            // V10.44：底部按钮增加「更新所有EPG / 更新所有播放列表」
-            int maxSel = epg ? n + 1 : n + 2;
+            // V10.55：EPG 新增「清除EPG缓存」按钮 → maxSel = n+2
+            int maxSel = epg ? n + 2 : n + 2;
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP) sel = Math.max(0, sel - 1);
             else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) sel = Math.min(maxSel, sel + 1);
             else if (isConfirm(keyCode)) {
@@ -1502,8 +1634,9 @@ final class SettingsScreen extends Screen {
                 if (sel < n) {
                     detailEpg = epg; detailIndex = sel; sel = 0; mode = M_SRC_DETAIL;
                 } else if (sel == n) addSource(epg);
-                else if (epg) act.updateAllEpg();
-                else if (sel == n + 1) act.pickLocalPlaylist();     // V10.43：本地导入
+                else if (epg && sel == n + 1) act.updateAllEpg();
+                else if (epg && sel == n + 2) act.clearEpgCache();   // V10.55：只清 EPG 缓存
+                else if (!epg && sel == n + 1) act.pickLocalPlaylist();  // V10.43：本地导入
                 else act.updateAllPlaylists();                      // V10.44：更新所有播放列表
             }
             invalidate(); return true;
@@ -1692,7 +1825,10 @@ final class SettingsScreen extends Screen {
         String init = which == 0 ? p.name : which == 1 ? p.url
                 : which == 2 ? p.ua : which == 3 ? p.referer : p.headers;
         String vtype = which == 0 ? "name" : which == 1 ? "url" : "text";
-        act.promptInput(titles[which], init, vtype, new InputScreen.Cb() {
+        // V10.55：Header 编辑页把格式说明放到输入框上方；其余字段标题栏已有同名文字，
+        // 输入框上方提示隐藏，避免重复（标题栏"名称"与上方"名称"重复）。
+        final String hint = which == 4 ? "Header 格式：Name: Value，多条用 | 分隔" : null;
+        act.promptInputWithHint(titles[which], init, vtype, hint, new InputScreen.Cb() {
             public void onDone(String v) {
                 if (which == 0) p.name = v;
                 else if (which == 1) p.url = v;
@@ -1711,7 +1847,9 @@ final class SettingsScreen extends Screen {
     private void editAdv(final int i) {
         String[] titles = {"TMDB API Key", "TMDB 代理地址", "raw 代理地址"};
         String init = i == 0 ? Prefs.tmdbKey() : i == 1 ? Prefs.tmdbProxy() : Prefs.rawProxy();
-        act.promptInput(titles[i], init, "text", new InputScreen.Cb() {
+        // V10.55：raw 代理提示移到 raw 地址编辑页输入框上方；其余字段隐藏上方提示避免与标题重复
+        String hint = i == 2 ? "raw 代理用于 raw.githubusercontent.com 地址，可留空" : null;
+        act.promptInputWithHint(titles[i], init, "text", hint, new InputScreen.Cb() {
             public void onDone(String v) {
                 if (i == 0) Prefs.tmdbKey(v);
                 else if (i == 1) Prefs.tmdbProxy(v);
@@ -1741,15 +1879,15 @@ final class SettingsScreen extends Screen {
             case A_REFRESH: EpgRepo.gc(); act.updateCurrentEpg(); break;
             case A_RECONNECT: act.reconnect(); toast("正在重新连接…"); break;
             case A_CLEAR: act.clearCache(); break;
-            case A_EPG_MANAGE: sel = Sources.epgSel(); mode = M_EPG; break;
-            case A_PL_MANAGE: sel = Sources.plSel(); mode = M_PL; break;
+            case A_EPG_MANAGE: sel = Sources.epgSel(); srcScroll = 0; mode = M_EPG; break;
+            case A_PL_MANAGE: sel = Sources.plSel(); srcScroll = 0; mode = M_PL; break;
             case A_PL_REFRESH: act.updateCurrentPlaylist(); break;
             case A_UA:
                 sel = 0; mode = M_UA;
                 act.showUaInline(Sources.globalUa());
                 break;
             case A_ADV: sel = 0; mode = M_ADV; break;
-            case A_KEYS: mode = M_KEYS; break;
+            case A_KEYS: keysScroll = 0; keysRow = 0; mode = M_KEYS; break;
             case A_CAT: sel = 0; mode = M_CAT; break;
             case A_SPEED:
                 speedListIdx = Sources.plSel();

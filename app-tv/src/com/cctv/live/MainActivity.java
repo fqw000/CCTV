@@ -1474,6 +1474,12 @@ public class MainActivity extends Activity {
         inputScreen.open(title, initial, validateType, okLabel, cb, false);
     }
 
+    /** V10.55：自定义输入框上方提示文字（Header 编辑页显示格式说明；null 则隐藏避免与标题重复）。 */
+    void promptInputWithHint(String title, String initial, String validateType, String hint,
+                             InputScreen.Cb cb) {
+        inputScreen.openWithHint(title, initial, validateType, hint, cb);
+    }
+
     /** 名称 + URL 合并输入面板。 */
     void promptPair(String title, String nameInit, String urlInit, InputScreen.Cb2 cb) {
         inputScreen.openPair(title, nameInit, urlInit, cb);
@@ -1729,6 +1735,13 @@ public class MainActivity extends Activity {
         applyPlaylistChange(true);
         refreshEpg();
         toast("缓存已清除，正在重新加载");
+    }
+
+    /** V10.55：只清除全部 EPG 缓存（设置-管理电视指南-清除EPG缓存），不触碰播放列表/测速数据。 */
+    void clearEpgCache() {
+        EpgRepo.clearAll();
+        refreshEpg();
+        toast("EPG 缓存已清除，正在重新加载");
     }
 
     void refreshEpg() {
