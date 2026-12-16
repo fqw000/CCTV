@@ -26,21 +26,27 @@ final class InputScreen extends FrameLayout {
 
     interface Cb { void onDone(String text); void onCancel(); }
     interface Cb2 { void onDone(String name, String url); void onCancel(); }
+    /** V10.53：EPG 源专用回调，带偏移量（分钟）。 */
+    interface Cb3 { void onDone(String name, String url, int offsetMin); void onCancel(); }
 
     private final LinearLayout panel;
     private final LinearLayout field1Row;
-    private final TextView titleView, label1, label2, errView;
+    private final TextView titleView, label1, label2, label3, errView;
     private final EditText field1, field2;
+    private final TextView stepper;   // V10.53：EPG 偏移量步进器（左右键 ±5 分钟）
     private final TextView ok;
-    private final GradientDrawable bgField1, bgField2, bgOk;
+    private final GradientDrawable bgField1, bgField2, bgStep, bgOk;
     private final View divider;
 
     private Cb cb;
     private Cb2 cb2;
+    private Cb3 cb3;
     private boolean pairMode = false;
+    private boolean epgMode = false;   // V10.53：EPG 源模式（三字段：名称/URL/偏移量）
+    private int offsetMin = 0;
     private boolean urlField = false;
     private boolean nameRequired = true;
-    private int focus = 0;   // 字段索引 0/1，==字段数 时为主按钮
+    private int focus = 0;   // 字段索引 0/1/2，==字段数 时为主按钮
     /** V10.44：软键盘遮挡时弹窗整体上移的偏移量（px）。 */
     private int imeInset = 0;
 
@@ -118,6 +124,21 @@ final class InputScreen extends FrameLayout {
         bgField2 = fieldBg();
         field2 = makeField(a, bgField2);
         addRow(field2, Ui.dp(40), Ui.dp(3), Ui.dp(18), 0, Ui.dp(18));
+
+        // V10.53：EPG 偏移量行（标签 + 步进器），仅在 epgMode 显示
+        label3 = makeLabel(a);
+        label3.setText("EPG 偏移量（左右键 ±5 分钟）");
+        label3.setVisibility(View.GONE);
+        addRow(label3, Ui.dp(18), Ui.dp(10), Ui.dp(18), 0, Ui.dp(18));
+        bgStep = fieldBg();
+        stepper = new TextView(a);
+        stepper.setTextColor(Color.WHITE);
+        stepper.setTextSize(14f);
+        stepper.setBackground(bgStep);
+        stepper.setGravity(Gravity.CENTER);
+        stepper.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(10), Ui.dp(4));
+        stepper.setVisibility(View.GONE);
+        addRow(stepper, Ui.dp(40), Ui.dp(3), Ui.dp(18), 0, Ui.dp(18));
 
         errView = new TextView(a);
         errView.setTextColor(0xFFFF8A70);
@@ -302,6 +323,41 @@ final class InputScreen extends FrameLayout {
         showAndIme();
     }
 
+    /** V10.53：EPG 源专用模式——名称 + URL + 偏移量步进器（默认 0，±5 分钟），同一页面。 */
+    void openEpgPair(String t, String nInit, String uInit, int offset, Cb3 callback) {
+        epgMode = true;
+        pairMode = true;
+        cb3 = callback; cb2 = null; cb = null;
+        offsetMin = Sources.EpgSource.clampOffset(offset);
+        setupCommon(t, "pair");
+        titleView.setText(t == null ? "" : t);
+        label1.setText("名称");
+        label2.setText("URL 地址");
+        label1.setVisibility(View.VISIBLE);
+        label2.setVisibility(View.VISIBLE);
+        label3.setVisibility(View.VISIBLE);
+        field1.setVisibility(View.VISIBLE);
+        field2.setVisibility(View.VISIBLE);
+        stepper.setVisibility(View.VISIBLE);
+        refreshStepper();
+        field1.setHint("例如：我的节目源");
+        field2.setHint("i.e. https://example.com/epg.xml");
+        field1.setText(nInit == null ? "" : nInit);
+        field2.setText(uInit == null ? "https://" : uInit);
+        field1.setSelection(field1.length());
+        ok.setText("保存");
+        attachOkBottom();
+        urlField = true;
+        nameRequired = true;
+        focus = 0;
+        applyFocus();
+        showAndIme();
+    }
+
+    private void refreshStepper() {
+        stepper.setText("−        " + offsetMin + " 分钟        +");
+    }
+
     private static String hintFor(String type) {
         if ("url".equals(type)) return "i.e. https://example.com/list.m3u8";
         if ("ua".equals(type)) return "i.e. VLC/3.0.18 LibVLC/3.0.18";
@@ -337,7 +393,7 @@ final class InputScreen extends FrameLayout {
         if (getContext() instanceof MainActivity) ((MainActivity) getContext()).pokeIme();
     }
 
-    private int fieldCount() { return pairMode ? 2 : 1; }
+    private int fieldCount() { return epgMode ? 3 : (pairMode ? 2 : 1); }
 
     private void applyFocus() {
         int max = fieldCount();   // ==字段数为按钮
@@ -345,12 +401,13 @@ final class InputScreen extends FrameLayout {
         if (focus > max) focus = max;
         setFieldFocus(bgField1, focus == 0);
         setFieldFocus(bgField2, pairMode && focus == 1);
+        setFieldFocus(bgStep, epgMode && focus == 2);
         boolean onBtn = focus == max;
         bgOk.setColor(onBtn ? Ui.ACCENT : 0xFF3A3A3C);
         ok.setTextColor(onBtn ? 0xFF0A0A0B : Color.WHITE);
-        if (onBtn) {
+        if (onBtn || (epgMode && focus == 2)) {
             hideIme();
-            // 焦点在按钮时不再让输入框持有焦点，避免字母键误输入
+            // 焦点在按钮/步进器时不再让输入框持有焦点，避免字母键误输入
             field1.clearFocus();
             field2.clearFocus();
         } else {
@@ -401,7 +458,10 @@ final class InputScreen extends FrameLayout {
     void close() {
         hideIme();
         setVisibility(View.GONE);
-        cb = null; cb2 = null;
+        cb = null; cb2 = null; cb3 = null;
+        epgMode = false;
+        label3.setVisibility(View.GONE);
+        stepper.setVisibility(View.GONE);
     }
 
     private void done() {
@@ -414,9 +474,11 @@ final class InputScreen extends FrameLayout {
         }
         String a = field1.getText().toString().trim();
         String b = field2.getText().toString().trim();
-        Cb saved = cb; Cb2 saved2 = cb2;
+        Cb saved = cb; Cb2 saved2 = cb2; Cb3 saved3 = cb3;
+        int off = offsetMin;
         close();
-        if (saved2 != null) saved2.onDone(a, b);
+        if (saved3 != null) saved3.onDone(a, b, off);
+        else if (saved2 != null) saved2.onDone(a, b);
         else if (saved != null) saved.onDone(a);
     }
 
@@ -431,6 +493,19 @@ final class InputScreen extends FrameLayout {
     boolean handleKey(int keyCode, KeyEvent e) {
         int max = fieldCount();
         EditText cur = focus == 0 ? field1 : (pairMode && focus == 1 ? field2 : null);
+        // V10.53：EPG 偏移量步进器聚焦时，左右键 ±5 分钟
+        if (epgMode && focus == 2) {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                offsetMin = Sources.EpgSource.clampOffset(offsetMin - 5);
+                refreshStepper();
+                return true;
+            }
+            if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                offsetMin = Sources.EpgSource.clampOffset(offsetMin + 5);
+                refreshStepper();
+                return true;
+            }
+        }
         switch (keyCode) {
             case KeyEvent.KEYCODE_BACK: {
                 if (focus < max) {
@@ -496,6 +571,11 @@ final class InputScreen extends FrameLayout {
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                if (epgMode && focus == 2) {
+                    focus = max;   // V10.53：步进器上按确定 → 移到保存按钮
+                    applyFocus();
+                    return true;
+                }
                 if (focus < max) {
                     // 进入输入状态：弹出软键盘，焦点留在输入框
                     EditText f = focus == 0 ? field1 : field2;

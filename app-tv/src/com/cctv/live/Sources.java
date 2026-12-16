@@ -36,7 +36,16 @@ final class Sources {
     static final class EpgSource {
         String name, url;
         boolean builtin;
-        EpgSource(String n, String u, boolean b) { name = n; url = u; builtin = b; }
+        int offsetMin;   // V10.53：EPG 时间偏移（分钟，±5 步进，默认 0）
+        EpgSource(String n, String u, boolean b) { this(n, u, b, 0); }
+        EpgSource(String n, String u, boolean b, int off) {
+            name = n; url = u; builtin = b; offsetMin = clampOffset(off);
+        }
+        static int clampOffset(int m) {
+            if (m < -720) return -720;
+            if (m > 720) return 720;
+            return m;
+        }
     }
 
     static final class Playlist {
@@ -61,7 +70,8 @@ final class Sources {
                 JSONArray a = new JSONArray(s);
                 for (int i = 0; i < a.length(); i++) {
                     JSONObject o = a.getJSONObject(i);
-                    out.add(new EpgSource(o.optString("n", ""), o.optString("u", ""), o.optBoolean("b", false)));
+                    out.add(new EpgSource(o.optString("n", ""), o.optString("u", ""),
+                            o.optBoolean("b", false), o.optInt("of", 0)));
                 }
             } catch (Throwable ignore) {}
         }
@@ -88,6 +98,7 @@ final class Sources {
             for (EpgSource s : list) {
                 JSONObject o = new JSONObject();
                 o.put("n", s.name); o.put("u", s.url); o.put("b", s.builtin);
+                o.put("of", s.offsetMin);   // V10.53：持久化 EPG 偏移
                 a.put(o);
             }
             sp.edit().putString(KEY_EPG, a.toString()).apply();

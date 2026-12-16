@@ -1479,6 +1479,11 @@ public class MainActivity extends Activity {
         inputScreen.openPair(title, nameInit, urlInit, cb);
     }
 
+    /** V10.53：EPG 源输入面板——名称 + URL + 偏移量步进器。 */
+    void promptEpg(String title, String nameInit, String urlInit, int offset, InputScreen.Cb3 cb) {
+        inputScreen.openEpgPair(title, nameInit, urlInit, offset, cb);
+    }
+
     /** 设置页：循环切换线路模式并重连。 */
     void openLinePickerFromSettings() {
         int next = (Prefs.lineMode() + 1) % 2;

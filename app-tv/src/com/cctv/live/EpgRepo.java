@@ -256,7 +256,7 @@ final class EpgRepo {
     static Program now(String ch) {
         List<Program> l = CACHE.get(ch);
         if (l == null) return null;
-        long t = System.currentTimeMillis() / 1000L;
+        long t = nowAdj();   // V10.53：按 EPG 源偏移对齐"正在播出"
         for (int i = 0; i < l.size(); i++) {
             Program p = l.get(i);
             if (p.start <= t && t < p.end) return p;
@@ -267,7 +267,7 @@ final class EpgRepo {
     static Program next(String ch) {
         List<Program> l = CACHE.get(ch);
         if (l == null) return null;
-        long t = System.currentTimeMillis() / 1000L;
+        long t = nowAdj();   // V10.53：按 EPG 源偏移对齐"接下来"
         for (int i = 0; i < l.size(); i++) {
             Program p = l.get(i);
             if (p.start > t) return p;
@@ -289,6 +289,17 @@ final class EpgRepo {
 
     private static List<Program> fetch(String ch, String d) {
         return source().fetch(ch, d, sourceTag());
+    }
+
+    /**
+     * V10.53：按当前 EPG 源的偏移量返回"用于比对节目表的当前时间"（秒）。
+     * 节目 start/end 仍是源原始时间戳；偏移只作用于比较基准，改偏移无需重拉缓存、即时生效。
+     * 正值=源时间整体偏慢（节目表落后真实时间），把比较基准前移，使"正在播出"对齐真实。
+     */
+    static long nowAdj() {
+        Sources.EpgSource s = Sources.currentEpg();
+        int offMin = s == null ? 0 : s.offsetMin;
+        return System.currentTimeMillis() / 1000L - offMin * 60L;
     }
 
     /* ==================== 本地缓存 ==================== */

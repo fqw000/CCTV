@@ -1568,25 +1568,32 @@ final class SettingsScreen extends Screen {
 
     private void addSource(final boolean epg) {
         // V10.28：名称 + URL 合并到同一弹窗（参考 UHF），不再分两次弹窗。
-        act.promptPair(epg ? "添加电视指南" : "添加播放列表", "", "https://",
-                new InputScreen.Cb2() {
-            public void onDone(String name, String url) {
-                if (epg) {
+        if (epg) {
+            // V10.53：添加 EPG 源时带偏移量步进器（默认 0，±5 分钟）
+            act.promptEpg("添加电视指南", "", "https://", 0, new InputScreen.Cb3() {
+                public void onDone(String name, String url, int offset) {
                     List<Sources.EpgSource> l = Sources.epgSources();
-                    l.add(new Sources.EpgSource(name, url, false));
+                    l.add(new Sources.EpgSource(name, url, false, offset));
                     Sources.saveEpgSources(l);
                     activateEpgValidated(l.size() - 1);
-                } else {
+                    toast("已添加并生效" + (offset != 0 ? " · 偏移 " + offset + " 分钟" : ""));
+                    invalidate();
+                }
+                public void onCancel() {}
+            });
+        } else {
+            act.promptPair("添加播放列表", "", "https://", new InputScreen.Cb2() {
+                public void onDone(String name, String url) {
                     List<Sources.Playlist> l = Sources.playlists();
                     l.add(new Sources.Playlist(name, url, false));
                     Sources.savePlaylists(l);
                     Sources.setActiveOnly(l.size() - 1);
                     act.applyPlaylistChange();
+                    toast("已添加并生效"); invalidate();
                 }
-                toast("已添加并生效"); invalidate();
-            }
-            public void onCancel() {}
-        });
+                public void onCancel() {}
+            });
+        }
     }
 
     /** V10.29：源详情页操作分派。 */
@@ -1644,14 +1651,15 @@ final class SettingsScreen extends Screen {
     private void editEpg(final int i) {
         final List<Sources.EpgSource> l = Sources.epgSources();
         final Sources.EpgSource s = l.get(i);
-        act.promptPair("编辑电视指南", s.name, s.url, new InputScreen.Cb2() {
-            public void onDone(String name, String url) {
-                s.name = name; s.url = url;
+        // V10.53：编辑详细信息带偏移量步进器（第二个调整入口）
+        act.promptEpg("编辑电视指南", s.name, s.url, s.offsetMin, new InputScreen.Cb3() {
+            public void onDone(String name, String url, int offset) {
+                s.name = name; s.url = url; s.offsetMin = Sources.EpgSource.clampOffset(offset);
                 Sources.saveEpgSources(l);
                 invalidate();
-                // 编辑后按「验证有效才生效」的语义处理
+                // 编辑后按「验证有效才生效」的语义处理（含偏移变更，即时生效无需重拉）
                 if (Sources.epgSel() == i) activateEpgValidated(i);
-                else toast("已保存");
+                else toast("已保存" + (offset != 0 ? " · 偏移 " + offset + " 分钟" : ""));
             }
             public void onCancel() {}
         });

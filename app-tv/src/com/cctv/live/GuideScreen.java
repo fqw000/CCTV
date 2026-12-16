@@ -83,7 +83,7 @@ final class GuideScreen extends Screen {
         invalidate();
     }
 
-    private long now() { return System.currentTimeMillis() / 1000L; }
+    private long now() { return EpgRepo.nowAdj(); }   // V10.53：按 EPG 源偏移对齐节目表与时间轴
 
     private void alignToNow() {
         long n = now();
