@@ -408,7 +408,10 @@ public class MainActivity extends Activity {
         if (Math.abs(inset - imeInsetPx) < 2) return;
         imeInsetPx = inset;
         if (inputScreen != null) inputScreen.setImeInset(inset);
-        if (settings != null) settings.setImeInset(inset);
+        // V10.56：InputScreen 是全屏浮层，自带 applyImeShift 让焦点输入框露出，
+        // 底层设置页不该跟着重排（否则背景整体上移/压缩、视觉跳动）。
+        // 只有设置页自身的 UA 内联输入框（画在面板里、非弹窗）才需要底层跟随键盘避让。
+        if (settings != null) settings.setImeInset(uaInlineVisible() ? inset : 0);
     }
 
     private final Runnable imePoke = new Runnable() {
