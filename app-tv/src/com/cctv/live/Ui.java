@@ -151,6 +151,36 @@ final class Ui {
         return n <= 0 ? ell : s.substring(0, n) + ell;
     }
 
+    /**
+     * V10.45：跑马灯文本。非焦点时用 cut 截断；焦点且超宽时按时间循环左移，
+     * 首尾各停顿 PAUSE_MS，滚动速度 SPEED_PX_PER_MS。用 uptime 驱动，无状态、可重入。
+     * 调用方在 focused 时需保证持续 invalidate（各屏幕已有 1Hz 时钟或可加帧循环）。
+     */
+    static void marquee(Canvas c, String s, Paint p, float x, float cy, float maxW,
+                        boolean focused, long nowMs) {
+        if (s == null || s.length() == 0 || maxW <= 0) return;
+        float full = p.measureText(s);
+        if (full <= maxW) { textLeft(c, s, x, cy, p); return; }
+        if (!focused) { textLeft(c, cut(s, p, maxW), x, cy, p); return; }
+        float dist = full - maxW;
+        long period = (long) (dist / MARQUEE_SPEED) + 2L * MARQUEE_PAUSE_MS;
+        long t = nowMs % period;
+        float dx;
+        if (t < MARQUEE_PAUSE_MS) dx = 0f;
+        else if (t < MARQUEE_PAUSE_MS + dist / MARQUEE_SPEED) {
+            dx = (t - MARQUEE_PAUSE_MS) * MARQUEE_SPEED;
+        } else dx = dist;
+        int save = c.save();
+        c.clipRect(x, cy - p.getFontMetrics().descent - dpf(2),
+                x + maxW, cy - p.getFontMetrics().ascent + dpf(2));
+        Paint.FontMetrics fm = p.getFontMetrics();
+        c.drawText(s, x - dx, cy - (fm.ascent + fm.descent) / 2f, p);
+        c.restoreToCount(save);
+    }
+
+    private static final long MARQUEE_PAUSE_MS = 1400L;
+    private static final float MARQUEE_SPEED = 0.06f;   // px/ms ≈ 60px/s
+
     /** 基线对齐：把文本画在矩形垂直居中位置。 */
     static void textCenter(Canvas c, String s, float cx, float cy, Paint p) {
         Paint.FontMetrics fm = p.getFontMetrics();

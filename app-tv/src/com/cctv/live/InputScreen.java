@@ -248,12 +248,18 @@ final class InputScreen extends FrameLayout {
 
     /** V10.44：可自定义主按钮文案（如搜索页显示「搜索」）。 */
     void open(String t, String initial, String validateType, String okLabel, Cb callback) {
+        open(t, initial, validateType, okLabel, callback, true);
+    }
+
+    /** V10.45：showLabel=false 时不显示输入框上方的提示文字（标题栏已有相同文字时避免重复）。 */
+    void open(String t, String initial, String validateType, String okLabel,
+              Cb callback, boolean showLabel) {
         pairMode = false;
         cb = callback; cb2 = null;
         setupCommon(t, validateType);
         titleView.setText(t == null ? "" : t);
         label1.setText(t == null ? "请输入" : t);
-        label1.setVisibility(View.VISIBLE);
+        label1.setVisibility(showLabel ? View.VISIBLE : View.GONE);
         label2.setVisibility(View.GONE);
         field1.setVisibility(View.VISIBLE);
         field2.setVisibility(View.GONE);

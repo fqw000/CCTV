@@ -100,11 +100,13 @@ final class EpgRepo {
                     UI.post(new Runnable() {
                         public void run() {
                             LOADING.remove(ch);
-                            if (gotF != null && !gotF.isEmpty()) {
-                                CACHE.put(ch, gotF);
-                                if (cb != null) cb.onLoaded(ch);
-                                if (global != null) global.onLoaded(ch);
-                            }
+                            if (gotF != null && !gotF.isEmpty()) CACHE.put(ch, gotF);
+                            // V10.46：无论成功/失败都通知 UI 重绘。
+                            // 原实现仅在成功时回调，失败时 LOADING 已清除但画面仍停在
+                            // "正在获取节目单…"（isLoading 已 false，却无刷新触发），
+                            // 国际频道等无 EPG 频道会一直显示"正在获取"。
+                            if (cb != null) cb.onLoaded(ch);
+                            if (global != null) global.onLoaded(ch);
                         }
                     });
                 }
@@ -291,6 +293,23 @@ final class EpgRepo {
 
     /* ==================== 本地缓存 ==================== */
 
+    /**
+     * V10.46：缓存格式版本。旧格式（裸 JSON 数组）无归属校验，历史版本里
+     * programsFor 包含匹配过宽，把北京卫视节目写进了大量国际频道的 key 下，
+     * 造成「无节目单频道显示其他频道节目」。版本 2 写入归属摘要，读取时比对，
+     * 不匹配即丢弃并重新拉取，从根本上杜绝脏缓存串台。
+     */
+    private static final int CACHE_VER = 2;
+
+    /** 归属摘要：当前频道 identity（epgId + name），用于判定缓存是否属于本频道。 */
+    private static String ownerOf(String ch) {
+        Channels.Ch c = Channels.byKey(ch);
+        if (c == null) return "";
+        String epgId = c.epgId == null ? "" : c.epgId;
+        String name = c.name == null ? "" : c.name;
+        return epgId + "|" + name;
+    }
+
     static void save(String ch, String d, String tag, List<Program> list) {
         if (sp == null) return;
         try {
@@ -303,7 +322,11 @@ final class EpgRepo {
                 o.put("t", p.title);
                 a.put(o);
             }
-            sp.edit().putString("e_" + tag + "_" + ch + "_" + d, a.toString()).apply();
+            JSONObject wrapper = new JSONObject();
+            wrapper.put("v", CACHE_VER);
+            wrapper.put("c", ownerOf(ch));
+            wrapper.put("p", a);
+            sp.edit().putString("e_" + tag + "_" + ch + "_" + d, wrapper.toString()).apply();
         } catch (Throwable ignore) {}
     }
 
@@ -312,7 +335,15 @@ final class EpgRepo {
         String s = sp.getString("e_" + tag + "_" + ch + "_" + d, null);
         if (s == null) return null;
         try {
-            JSONArray a = new JSONArray(s);
+            JSONObject wrapper = new JSONObject(s);
+            // 旧格式（裸数组）无归属字段 → 一律丢弃，强制重拉，清除历史脏数据
+            if (wrapper.optInt("v", 0) != CACHE_VER) return null;
+            String owner = wrapper.optString("c", "");
+            String nowOwner = ownerOf(ch);
+            // 归属不匹配（含频道 identity 变化）→ 丢弃脏缓存
+            if (owner == null || !owner.equals(nowOwner)) return null;
+            JSONArray a = wrapper.optJSONArray("p");
+            if (a == null) return null;
             List<Program> out = new ArrayList<Program>(a.length());
             for (int i = 0; i < a.length(); i++) {
                 JSONObject o = a.getJSONObject(i);
@@ -320,6 +351,7 @@ final class EpgRepo {
             }
             return out.isEmpty() ? null : out;
         } catch (Throwable t) {
+            // 解析失败（含旧格式裸数组抛 JSONException）→ 丢弃
             return null;
         }
     }

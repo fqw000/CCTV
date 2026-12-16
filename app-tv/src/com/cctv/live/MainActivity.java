@@ -44,6 +44,13 @@ public class MainActivity extends Activity {
     private SoftPlayer soft;
     /** 播放器内核：false=系统 VideoView，true=IJK FFmpeg。 */
     private boolean softMode = false;
+    /** V10.45：播放器操作代次。每次 stop / restart / 切内核都递增，延迟回调凭代次作废过期任务，
+     *  避免切内核时多个在途回调对同一 IJK 实例并发 reset/setDataSource/prepareAsync 触发 native 崩溃。 */
+    private int playerGen = 0;
+    /** V10.45：内核切换静默期，期间忽略播放器错误回调并阻止重连重入。 */
+    private boolean switchingCore = false;
+    /** V10.45：切换后短暂吞错窗口（毫秒），过滤旧内核 reset 时异步上报的伪错误。 */
+    private long suppressPlayerErrorsUntil = 0L;
     /** V10.38：当前第三方是否走直连 m3u8；直连失败的频道 key 记入 fallbackDirectKey，换台自然失效。 */
     private boolean thirdDirect = false;
     private String fallbackDirectKey = null;
@@ -206,6 +213,8 @@ public class MainActivity extends Activity {
         });
         video.setOnErrorListener(new android.media.MediaPlayer.OnErrorListener() {
             public boolean onError(android.media.MediaPlayer mp, int what, int extra) {
+                // V10.45：切内核/重连窗口内的旧内核错误直接吞掉，避免触发重连重入导致 native 崩溃
+                if (switchingCore || System.currentTimeMillis() < suppressPlayerErrorsUntil) return true;
                 buffering = false;
                 playErr++;
                 Diag.fail("播放器错误 what=" + what + " extra=" + extra
@@ -251,6 +260,8 @@ public class MainActivity extends Activity {
                 public void onFirstFrame() { Diag.step("IJK 首帧上屏"); }
                 public void onBuffering(int what) { Diag.step("IJK 缓冲 " + what); }
                 public void onError(int what, int extra) {
+                    // V10.45：切内核/重连窗口内的旧内核错误直接吞掉，避免触发重连重入导致 native 崩溃
+                    if (switchingCore || System.currentTimeMillis() < suppressPlayerErrorsUntil) return;
                     buffering = false;
                     playErr++;
                     Diag.fail("IJK 播放器错误 what=" + what + " extra=" + extra
@@ -717,14 +728,23 @@ public class MainActivity extends Activity {
      */
     private void restartPlayer(final Uri uri, final String key,
                                final String headerSpec, final boolean direct) {
+        // V10.45：捕获本次操作代次。任何新的 stop/restart/切内核都会递增 playerGen，
+        // 使本回调过期作废，杜绝两个在途回调对同一播放器并发 setDataSource/reset。
+        final int gen = ++playerGen;
         buffering = true;
         ui.removeCallbacks(bufPoll);
         bufTries = 0;
+        // V10.45：无条件停掉两套播放器。原实现只在 softMode 时停 IJK，
+        // 从 IJK 切到系统内核时 softMode 已置 false → 旧 IJK 带着已销毁的 Surface 继续解码，
+        // 是 native 崩溃（乃至重启）的直接触发点。soft.stop() 自身幂等且开销极低。
         try { video.stopPlayback(); } catch (Throwable ignore) {}
-        if (softMode && soft != null) try { soft.stop(); } catch (Throwable ignore) {}
+        if (soft != null) try { soft.stop(); } catch (Throwable ignore) {}
         ui.postDelayed(new Runnable() {
             public void run() {
-                if (!key.equals(streamKey)) return;
+                if (gen != playerGen || !key.equals(streamKey)) return;
+                // V10.45：二次确认内核未被切换。btn 切换会在静默期后重新拉流，
+                // 这里若发现仍处于静默期则放弃本次启动。
+                if (switchingCore) return;
                 // V10.40：第三方频道（直连或回退代理）一律用系统 VideoView/LibVLC。
                 // 本机 IJK 缺 AC3/EAC3 音轨解码且 AudioTrack 无声，不能承载第三方。
                 // 只有官方频道才按用户内核选择（VideoView 硬解 / IJK 软解容错）。
@@ -874,7 +894,48 @@ public class MainActivity extends Activity {
 
     boolean isBuffering() { return buffering; }
 
+    /**
+     * V10.45：串行化播放器内核切换。
+     *
+     * 切内核涉及两套 native 播放器 + 两个 SurfaceView 的可见性翻转，是最容易 native 崩溃的路径：
+     * 旧实现直接在 UI 线程改 softMode 并 reconnect()，而此前 restartPlayer 的 150ms 延迟回调
+     * 可能仍在途，两个回调对同一 IJK 实例并发 reset/setDataSource；加上 SurfaceView 置 GONE
+     * 触发 surfaceDestroyed→setDisplay(null) 与 native window 绑定竞争，偶发崩溃乃至重启。
+     *
+     * 现在：静默期先停两套播放器并递增代次作废在途回调 → 切换内核并落盘 →
+     * 延迟 400ms 让 native reset 与 Surface 生命周期收尾 → 再重新拉流，期间吞掉所有播放器错误。
+     */
+    void switchPlayerCore(final int core) {
+        if (core != Prefs.CORE_SYSTEM && core != Prefs.CORE_IJK) return;
+        if (soft == null && core == Prefs.CORE_IJK) {
+            toast("IJK 内核不可用，保持系统内核");
+            return;
+        }
+        if (switchingCore) return;   // 静默期内忽略重复切换
+        switchingCore = true;
+        playerGen++;                 // 作废所有在途 restartPlayer 回调
+        suppressPlayerErrorsUntil = System.currentTimeMillis() + 1200L;
+        try { video.stopPlayback(); } catch (Throwable ignore) {}
+        if (soft != null) try { soft.stop(); } catch (Throwable ignore) {}
+        overlay.invalidate();
+        Prefs.playerCore(core);
+        softMode = (core == Prefs.CORE_IJK) && soft != null;
+        fallbackDirectKey = null;    // 切内核后重新尝试最优线路
+        toast(softMode ? "已切换 IJK 内核 · 仅影响官方频道（第三方固定 LibVLC 直连）"
+                : "已切换系统内核 · 仅影响官方频道解码");
+        ui.postDelayed(new Runnable() {
+            public void run() {
+                switchingCore = false;
+                if (!isFinishing()) playCurrent();
+            }
+        }, 400L);
+    }
+
     void reconnect() {
+        // V10.45：递增代次，作废此前所有挂起的 restartPlayer 延迟回调，
+        // 保证同一时刻只有一个启动链在跑；吞掉旧内核 reset 期间上报的伪错误。
+        playerGen++;
+        suppressPlayerErrorsUntil = System.currentTimeMillis() + 700L;
         // V10.38：从 Prefs 同步内核设置（设置页切换只改了 Prefs，内存值可能过期）。
         // so 加载失败时强制系统内核，避免 IJK 不可用还去用它。
         softMode = (Prefs.playerCore() == Prefs.CORE_IJK) && soft != null;
@@ -1224,20 +1285,10 @@ public class MainActivity extends Activity {
                 launchExternalPlayer();
                 break;
             case ControlHud.A_HW:
-                if (soft == null) { toast("IJK 内核不可用，保持系统内核"); break; }
-                softMode = false;
-                Prefs.playerCore(Prefs.CORE_SYSTEM);
-                fallbackDirectKey = null;   // 切内核后重新尝试最优线路
-                toast("已切换系统内核 · 仅影响官方频道解码");
-                reconnect();
+                switchPlayerCore(Prefs.CORE_SYSTEM);   // V10.45：走串行化切换，杜绝 native 竞态
                 break;
             case ControlHud.A_SW:
-                if (soft == null) { toast("IJK 内核不可用"); break; }
-                softMode = true;
-                Prefs.playerCore(Prefs.CORE_IJK);
-                fallbackDirectKey = null;
-                toast("已切换 IJK 内核 · 仅影响官方频道（第三方固定 LibVLC 直连）");
-                reconnect();
+                switchPlayerCore(Prefs.CORE_IJK);
                 break;
             case ControlHud.A_FRAME:
                 toggleAdaptiveFrame();
@@ -1425,6 +1476,12 @@ public class MainActivity extends Activity {
     void promptInput(String title, String initial, String validateType, String okLabel,
                      InputScreen.Cb cb) {
         inputScreen.open(title, initial, validateType, okLabel, cb);
+    }
+
+    /** V10.45：可隐藏输入框上方提示文字，避免与标题栏重复（搜索弹窗用）。 */
+    void promptInputNoLabel(String title, String initial, String validateType, String okLabel,
+                            InputScreen.Cb cb) {
+        inputScreen.open(title, initial, validateType, okLabel, cb, false);
     }
 
     /** 名称 + URL 合并输入面板。 */

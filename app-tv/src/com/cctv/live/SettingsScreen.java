@@ -1434,10 +1434,9 @@ final class SettingsScreen extends Screen {
             case A_KEYSOUND: Prefs.keySound(!Prefs.keySound()); toast(Prefs.keySound() ? "按键音已开启" : "按键音已关闭"); break;
             case A_DEBUG: Prefs.debug(!Prefs.debug()); Diag.uiEnabled = Prefs.debug(); toast(Prefs.debug() ? "调试信息已开启" : "调试信息已关闭"); break;
             case A_SOFT:
+                // V10.45：统一走串行化切换，避免与在途播放回调竞态触发 native 崩溃。
                 int nextCore = Prefs.playerCore() == Prefs.CORE_IJK ? Prefs.CORE_SYSTEM : Prefs.CORE_IJK;
-                Prefs.playerCore(nextCore);
-                toast(nextCore == Prefs.CORE_IJK ? "IJK FFmpeg 内核 · 仅官方频道" : "系统 VideoView 内核 · 兼容");
-                act.reconnect();   // 立即应用到当前频道，无需重启
+                act.switchPlayerCore(nextCore);
                 break;
             case A_QUALITY: act.cycleQuality(); break;
             case A_LINE: act.openLinePickerFromSettings(); break;

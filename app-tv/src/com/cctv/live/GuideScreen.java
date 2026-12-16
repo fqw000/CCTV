@@ -24,6 +24,15 @@ final class GuideScreen extends Screen {
     private int offsetRow = 0;
     private boolean loaded;
     boolean fromPlayer;   // V10.27：由播放页菜单键呼出，确定键播放后回到播放器
+    /** V10.45：焦点频道名跑马灯的帧刷新（仅在焦点频道名超宽时运行）。 */
+    private boolean marqueeRunning = false;
+    private final Runnable marqueeTick = new Runnable() {
+        public void run() {
+            if (!marqueeRunning) return;
+            invalidate();
+            postDelayed(this, 60L);
+        }
+    };
 
     private final RectF clipR = new RectF();
     private final Paint pBg = Ui.fill(0xA6000000);
@@ -48,7 +57,6 @@ final class GuideScreen extends Screen {
     private final Paint tNum = Ui.text(11f, Ui.TEXT, true);
     private final Paint tProg = Ui.text(10.5f, 0xFFEDEDF0, false);
     private final Paint tTime = Ui.text(8.5f, 0x99FFFFFF, false);
-    private final Paint tEmpty = Ui.text(9.5f, Ui.TEXT4, false);
     private final Paint tNow = Ui.text(9.5f, 0xFFFF8A70, true);
 
     GuideScreen(MainActivity a) {
@@ -64,8 +72,13 @@ final class GuideScreen extends Screen {
     void onEnterScreen() {
         loaded = false;
         alignToNow();
-        focusRow = Math.min(focusRow, Channels.ALL.size() - 1);
+        // V10.45：进入指南默认把焦点落在「当前正在播放的频道」的「正在播出的节目」。
+        // 原实现保留上次 focusRow（或从播放器呼出时由 setRow 指定），普通进入时常停在无关频道。
+        int cur = Channels.indexOf(act.currentKey());
+        if (cur >= 0 && cur < Channels.ALL.size()) focusRow = cur;
+        focusRow = Math.max(0, Math.min(focusRow, Channels.ALL.size() - 1));
         focusProg = progIndexAt(focusRow, now());
+        ensureVisible();
         prefetchAll();
         invalidate();
     }
@@ -142,8 +155,17 @@ final class GuideScreen extends Screen {
     }
 
     private void ensureVisible() {
+        // V10.46：行可见性必须先于 EPG 数据判断处理。
+        // 原实现在 l==null/empty（频道无节目单）时直接 return，跳过了 offsetRow 调整，
+        // 导致焦点移到「数据不可用」频道时该行不滚入可视区——表现为「焦点移动了但画面没动，
+        // 直到移到下一个有节目单的频道才显示」。这既影响上下移动，也影响进入时定位到无单频道。
+        int vis = rowsVisible();
+        if (focusRow < offsetRow) offsetRow = focusRow;
+        else if (focusRow >= offsetRow + vis) offsetRow = focusRow - vis + 1;
+        if (offsetRow < 0) offsetRow = 0;
+
         List<EpgRepo.Program> l = progs(focusRow);
-        if (l == null || l.isEmpty()) return;
+        if (l == null || l.isEmpty()) return;   // 时间窗平移依赖节目数据，无数据则不动
         if (focusProg >= l.size()) focusProg = l.size() - 1;
         EpgRepo.Program p = l.get(focusProg);
         long end = windowStart + WINDOW_MIN * 60L;
@@ -152,9 +174,6 @@ final class GuideScreen extends Screen {
         } else if (p.end > end) {
             windowStart = (p.end / 1800) * 1800 - WINDOW_MIN * 60L;
         }
-        int vis = rowsVisible();
-        if (focusRow < offsetRow) offsetRow = focusRow;
-        if (focusRow >= offsetRow + vis) offsetRow = focusRow - vis + 1;
     }
 
     /* ==================== 绘制 ==================== */
@@ -163,6 +182,7 @@ final class GuideScreen extends Screen {
     protected void onDraw(Canvas c) {
         float W = getWidth(), H = getHeight();
         float pt = panelTop();
+        syncMarquee();
         c.drawRect(0, 0, W, H, pBg);
         // V10.30：面板左右边距与设置/直播频道统一（px=contentX-6, pw=min(820,...)）
         float px = panelX(), pw = panelW();
@@ -230,6 +250,23 @@ final class GuideScreen extends Screen {
         return p == null ? "暂无节目单" : p.title;
     }
 
+    /** V10.45：仅当焦点行频道名超宽时跑帧刷新，驱动跑马灯。 */
+    private void syncMarquee() {
+        boolean need = false;
+        if (focusRow >= 0 && focusRow < Channels.ALL.size()) {
+            Channels.Ch ch = Channels.ALL.get(focusRow);
+            String title = (ch.name != null && ch.name.length() > 0) ? ch.name : ch.tag;
+            if (title != null && title.length() > 0) {
+                float textW = chW() - Ui.dpf(39) - Ui.dpf(12);
+                if (tTag.measureText(title) > textW) need = true;
+            }
+        }
+        if (need == marqueeRunning) return;
+        marqueeRunning = need;
+        if (need) postDelayed(marqueeTick, 60L);
+        else removeCallbacks(marqueeTick);
+    }
+
     private void drawChannelCell(Canvas c, Channels.Ch ch, float x, float y, float rh, boolean focused) {
         float lw = Ui.dpf(39), lh = Ui.dpf(27);
         float ly = y + (rh - lh) / 2f;
@@ -243,7 +280,9 @@ final class GuideScreen extends Screen {
         String title = (ch.name != null && ch.name.length() > 0) ? ch.name : ch.tag;
         float textX = x + lw + Ui.dpf(8);
         float textW = chW() - lw - Ui.dpf(12);
-        Ui.textLeft(c, Ui.cut(title, tTag, textW), textX, y + rh / 2f - Ui.dpf(4), tTag);
+        // V10.45：频道名焦点时跑马灯，非焦点截断（与直播频道页一致）
+        Ui.marquee(c, title, tTag, textX, y + rh / 2f - Ui.dpf(4), textW,
+                focused, android.os.SystemClock.uptimeMillis());
         Ui.textLeft(c, Ui.cut(ch.cat == null ? "" : ch.cat, tCat, textW), textX, y + rh / 2f + Ui.dpf(9), tCat);
     }
 
@@ -254,7 +293,22 @@ final class GuideScreen extends Screen {
         c.clipRect(clipR);
 
         if (l == null || l.isEmpty()) {
-            // V10.27：无 EPG 的频道留空，不再用重复文字铺满整行。
+            // V10.47：原实现仅用 TEXT4 暗灰裸文字（与背景几乎同色），焦点时无任何
+            // 视觉反馈，无法分辨焦点所在行。改为渲染成与正常节目块一致的样式：
+            // 暗底 + 白字 + 焦点白色选中边框（复用 pTint / pRing）。
+            boolean focused = (r == focusRow);
+            float bx = gx + Ui.dpf(1);
+            float by = y + Ui.dpf(3);
+            float bw = gw - Ui.dpf(3);
+            float bh = rh - Ui.dpf(6);
+            pTint.setColor(0xFF1A1A1C);   // 与正常节目块底色一致
+            Ui.rr(c, bx, by, bx + bw, by + bh, Ui.dpf(6), pTint);
+            tProg.setColor(focused ? 0xFFFFFFFF : 0xFF9A9A9E);
+            Ui.textLeft(c, Ui.cut("数据暂不可用", tProg, bw - Ui.dpf(14)),
+                    bx + Ui.dpf(7), y + rh / 2f, tProg);
+            if (focused) {
+                Ui.rr(c, bx, by, bx + bw, by + bh, Ui.dpf(6), pRing);
+            }
             c.restoreToCount(save);
             return;
         }
@@ -311,6 +365,18 @@ final class GuideScreen extends Screen {
         int count = l == null ? 0 : l.size();
 
         switch (keyCode) {
+            case KeyEvent.KEYCODE_BACK:
+                // V10.45：两段式返回——焦点不在第一行时先回到第一行，第一行才交给上层退出。
+                // 播放页浮层（fromPlayer）的返回由 MainActivity 统一关闭，不走这里。
+                if (!fromPlayer && (focusRow != 0 || offsetRow != 0)) {
+                    focusRow = 0;
+                    offsetRow = 0;
+                    focusProg = progIndexAt(focusRow, now());
+                    ensureVisible();
+                    invalidate();
+                    return true;
+                }
+                return false;
             case KeyEvent.KEYCODE_DPAD_LEFT:
                 if (count > 0 && focusProg > 0) { focusProg--; ensureVisible(); invalidate(); return true; }
                 if (!fromPlayer) act.goHome();

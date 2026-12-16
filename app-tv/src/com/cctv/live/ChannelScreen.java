@@ -30,6 +30,15 @@ final class ChannelScreen extends Screen {
     /** V10.43：分组移动模式（长按确定键进入，左右移动，确定保存，返回取消）。 */
     private boolean moveMode = false;
     private List<String> moveCats = new ArrayList<String>();
+    /** V10.45：焦点频道名跑马灯的帧刷新（仅在确有超宽名时运行，避免常态空转）。 */
+    private boolean marqueeRunning = false;
+    private final Runnable marqueeTick = new Runnable() {
+        public void run() {
+            if (!marqueeRunning) return;
+            invalidate();
+            postDelayed(this, 60L);
+        }
+    };
 
     private final Paint pCard = Ui.fill(0x0FFFFFFF);
     private final Paint pCardF = Ui.fill(0x26FFFFFF);
@@ -175,7 +184,7 @@ final class ChannelScreen extends Screen {
 
     private static final float CARD_H = 90f, GAP_Y = 10f;
     private static final float TITLE_H = 54f;
-    private static final float CHIP_TOP = 6f, CHIP_H = 26f, GAP_CHIP = 12f, PAD_BOTTOM = 16f;
+    private static final float CHIP_TOP = 6f, CHIP_H = 26f, GAP_CHIP = 12f, PAD_BOTTOM = 10f;
     private static final float TOP_LIMIT = 104f;
 
     private float sheetFixed() {
@@ -193,6 +202,26 @@ final class ChannelScreen extends Screen {
         return sheetFixed() + v * Ui.dpf(CARD_H) + (v - 1) * Ui.dpf(GAP_Y);
     }
 
+    /** V10.45：仅当焦点落在频道块且其名称超宽时才跑帧刷新，驱动跑马灯。 */
+    private void syncMarquee() {
+        boolean need = false;
+        if (!chipsFocus && !moveMode && !list.isEmpty()) {
+            int idx = focusRow * COLS + focusCol;
+            if (idx >= 0 && idx < list.size()) {
+                String name = list.get(idx).name;
+                if (name != null && name.length() > 0) {
+                    float gridW = Ui.panelW(getWidth()) - Ui.dpf(36);
+                    float cardW = (gridW - Ui.dpf(12) * (COLS - 1)) / COLS;
+                    if (tName.measureText(name) > cardW - Ui.dpf(22)) need = true;
+                }
+            }
+        }
+        if (need == marqueeRunning) return;
+        marqueeRunning = need;
+        if (need) postDelayed(marqueeTick, 60L);
+        else removeCallbacks(marqueeTick);
+    }
+
     void prefetchVisible() {
         for (int i = 0; i < list.size(); i++) EpgRepo.prefetch(list.get(i).key);
     }
@@ -205,6 +234,7 @@ final class ChannelScreen extends Screen {
     @Override
     protected void onDraw(Canvas c) {
         float W = getWidth(), H = getHeight();
+        syncMarquee();
 
         float sheetX = Ui.panelX(W);
         float sheetW = Ui.panelW(W);
@@ -213,7 +243,8 @@ final class ChannelScreen extends Screen {
         float sh = sheetH(), sheetY = H - sh;
         Ui.rr(c, sheetX, sheetY, sheetX + sheetW, sheetY + sh, Ui.dpf(15), pSheet);
         Ui.rr(c, sheetX, sheetY, sheetX + sheetW, sheetY + sh, Ui.dpf(15), pSheetStroke);
-        c.drawRect(sheetX, H - Ui.dpf(15), sheetX + sheetW, H, pSheet);
+        // V10.45：底部封闭条从 15dp 收到 10dp，减少底部空白
+        c.drawRect(sheetX, H - Ui.dpf(10), sheetX + sheetW, H, pSheet);
 
         String title = moveMode ? "移动分组" : "直播频道";
         Icons.draw(c, Icons.BACK, contentX + Ui.dpf(11), sheetY + Ui.dpf(24),
@@ -230,8 +261,14 @@ final class ChannelScreen extends Screen {
         float gridX = contentX, gridW = contentRight - contentX;
 
         // 胶囊：搜索 / 收藏 / 全部 / 分组...（分组移动模式下按局部顺序绘制）
-        float chipY = sheetY + Ui.dpf(TITLE_H), chipH = Ui.dpf(26), cx = gridX;
+        // V10.45：分组很多时胶囊总宽会超过面板宽度，计算滚动偏移使当前选中胶囊始终可见，
+        // 并裁剪绘制区到面板内，避免溢出到屏幕边缘。
+        float chipY = sheetY + Ui.dpf(TITLE_H), chipH = Ui.dpf(26);
         int chipN = chipCount();
+        float[] chipW = new float[chipN];
+        String[] chipLabel = new String[chipN];
+        Paint[] chipPaint = new Paint[chipN];
+        float totalW = 0f;
         for (int i = 0; i < chipN; i++) {
             String label;
             if (i == CHIP_SEARCH) {
@@ -244,23 +281,52 @@ final class ChannelScreen extends Screen {
             boolean movingThis = moveMode && sel;
             Paint tp = movingThis ? tChipMove : (sel ? tChipOn : tChip);
             if (movingThis) label = "‹ " + label + " ›";
-            float cw = tp.measureText(label) + Ui.dpf(22);
+            chipLabel[i] = label;
+            chipPaint[i] = tp;
+            chipW[i] = tp.measureText(label) + Ui.dpf(22);
+            totalW += chipW[i] + Ui.dpf(7);
+        }
+        // 选中胶囊的中心相对起点位置
+        float selCenter = 0f;
+        for (int i = 0; i < catIndex && i < chipN; i++) selCenter += chipW[i] + Ui.dpf(7);
+        if (catIndex < chipN) selCenter += chipW[catIndex] / 2f;
+        float scrollX = 0f;
+        if (totalW > gridW) {
+            // 让选中胶囊中心尽量落在可视区中央，并夹在 [0, totalW-gridW]
+            scrollX = selCenter - gridW / 2f;
+            if (scrollX < 0f) scrollX = 0f;
+            if (scrollX > totalW - gridW) scrollX = totalW - gridW;
+        }
+        int clipSave = c.save();
+        c.clipRect(gridX, chipY - Ui.dpf(4), contentRight, chipY + chipH + Ui.dpf(4));
+        float cx = gridX - scrollX;
+        for (int i = 0; i < chipN; i++) {
+            boolean sel = i == catIndex;
+            boolean movingThis = moveMode && sel;
+            float cw = chipW[i];
             if (chipsFocus && sel) {
                 Ui.rr(c, cx - Ui.dpf(2.5f), chipY - Ui.dpf(2.5f), cx + cw + Ui.dpf(2.5f),
                         chipY + chipH + Ui.dpf(2.5f), (chipH + Ui.dpf(5)) / 2f, pRing);
             }
             Ui.rr(c, cx, chipY, cx + cw, chipY + chipH, chipH / 2f,
                     movingThis ? pAccent : (sel ? pChipOn : pChip));
-            Ui.textCenter(c, label, cx + cw / 2f, chipY + chipH / 2f, tp);
+            Ui.textCenter(c, chipLabel[i], cx + cw / 2f, chipY + chipH / 2f, chipPaint[i]);
             cx += cw + Ui.dpf(7);
         }
+        c.restoreToCount(clipSave);
 
         if (list.isEmpty()) {
-            String empty = catIndex == CHIP_SEARCH
-                    ? (chipsFocus ? "输入关键字搜索频道" : "没有匹配的频道")
-                    : "这个分组还没有频道";
-            Ui.textCenter(c, empty, W / 2f, sheetY + sh / 2f,
-                    Ui.text(12f, Ui.TEXT3, false));
+            // V10.45：有搜索关键字时明确回显「<关键字> 暂无搜索结果！」；
+            // 仅在尚未输入关键字时才提示「输入关键字搜索频道」。
+            String empty;
+            if (catIndex == CHIP_SEARCH) {
+                if (searchKey.length() > 0) empty = searchKey + " 暂无搜索结果！";
+                else empty = "输入关键字搜索频道";
+            } else {
+                empty = "这个分组还没有频道";
+            }
+            Ui.textCenter(c, Ui.cut(empty, tSub, sheetW - Ui.dpf(48)),
+                    W / 2f, sheetY + sh / 2f, Ui.text(12f, Ui.TEXT3, false));
             return;
         }
 
@@ -303,7 +369,9 @@ final class ChannelScreen extends Screen {
         tNum.setColor(Prefs.colorful() ? ch.color : 0xFFCFCFD4);
         Ui.textLeft(c, String.valueOf(ch.no), x + Ui.dpf(12), y + Ui.dpf(27), tNum);
 
-        Ui.textLeft(c, ch.name, x + Ui.dpf(12), y + h - Ui.dpf(30), tName);
+        // V10.45：频道名超宽时非焦点截断（省略号），仅焦点项跑马灯滚动。
+        Ui.marquee(c, ch.name, tName, x + Ui.dpf(12), y + h - Ui.dpf(30),
+                w - Ui.dpf(22), focused, android.os.SystemClock.uptimeMillis());
 
         String prog = act.nowTitle(ch.key);
         if (prog == null) prog = EpgRepo.isLoading(ch.key) ? "加载节目单…" : "节目数据暂不可用";
@@ -347,6 +415,14 @@ final class ChannelScreen extends Screen {
 
     private void confirmMove() {
         int keepChip = catIndex;
+        // V10.45：顺序未发生变化时（用户进入移动模式又原样退出），不做保存、不弹提示，
+        // 避免「分组顺序已保存」这种无意义的确认消息。
+        boolean changed = false;
+        for (int i = 0; i < moveCats.size(); i++) {
+            if (!moveCats.get(i).equals(Channels.CATS[i + 2])) { changed = true; break; }
+        }
+        moveMode = false;
+        if (!changed) { invalidate(); return; }
         // 仅重排可见分组，隐藏分组保持在原有槽位，避免被甩到末尾
         List<String> full = new ArrayList<String>();
         int vi = 0;
@@ -357,7 +433,6 @@ final class ChannelScreen extends Screen {
         }
         while (vi < moveCats.size()) full.add(moveCats.get(vi++));
         ChannelEdit.setCatOrder(full);
-        moveMode = false;
         lastCat = keepChip;
         chipEntry = keepChip;
         act.reloadChannelsFromCache();
@@ -372,7 +447,8 @@ final class ChannelScreen extends Screen {
     }
 
     private void promptSearch() {
-        act.promptInput("搜索频道", searchKey, "text", "搜索", new InputScreen.Cb() {
+        // V10.45：标题栏已有「搜索频道」，不再重复显示输入框上方提示文字
+        act.promptInputNoLabel("搜索频道", searchKey, "text", "搜索", new InputScreen.Cb() {
             public void onDone(String v) {
                 searchKey = v == null ? "" : v.trim();
                 catIndex = CHIP_SEARCH;
@@ -453,9 +529,11 @@ final class ChannelScreen extends Screen {
                     afterMoveSilent();
                     return true;
                 case KeyEvent.KEYCODE_MENU:
-                    // 分组上短按菜单：收藏/取消当前正在播放的频道（不使用长按，避免触发系统快捷设置）
+                    // V10.45：分组栏不再收藏当前频道（那是频道块 MENU 的职责）。
+                    // 焦点在「播放列表自带的分组」（排除 搜索/收藏/全部）时，MENU = 隐藏/恢复该分组，
+                    // 与 设置-播放列表-分组与频道管理 的隐藏等价。
                     if (e != null && e.getRepeatCount() > 0) return true;
-                    toggleFavPlaying();
+                    toggleChipGroupHide();
                     return true;
                 default:
                     return false;
@@ -562,10 +640,32 @@ final class ChannelScreen extends Screen {
         invalidate();
     }
 
-    /** 分组上按菜单：收藏/取消当前正在播放的频道。 */
-    private void toggleFavPlaying() {
-        toggleFavOf(act.playingChannel());
+    /**
+     * V10.45：分组栏按菜单 = 隐藏/恢复该分组（等价于设置页分组管理的隐藏）。
+     * 仅对播放列表自带的真实分组生效；搜索/收藏/全部 为保留位，不绑定此功能。
+     */
+    private void toggleChipGroupHide() {
+        String cat = catAt(catIndex);
+        if (cat == null || Channels.CAT_FAV.equals(cat) || Channels.CAT_ALL.equals(cat)) return;
+        boolean hide = ChannelEdit.catHidden(cat);
+        if (!hide) {
+            int visible = 0;
+            for (int i = 0; i < Channels.ALL_GROUPS.size(); i++) {
+                if (!ChannelEdit.catHidden(Channels.ALL_GROUPS.get(i))) visible++;
+            }
+            if (visible <= 1) { act.toast("至少保留一个可见分组"); return; }
+        }
+        ChannelEdit.setCatHidden(cat, !hide);
+        act.reloadChannelsFromCache();
+        // 隐藏后该分组可能从胶囊中消失：焦点回退到「全部」
+        if (hide == false) {
+            catIndex = Math.min(catIndex, chipCount() - 1);
+            if (catAt(catIndex) == null || !cat.equals(catAt(catIndex))) catIndex = chipOfAll();
+        }
+        catIndex = Math.min(catIndex, chipCount() - 1);
+        chipEntry = catIndex;
         rebuild(true);
+        act.toast(hide ? "已恢复分组 " + cat : "已隐藏分组 " + cat);
         invalidate();
     }
 
