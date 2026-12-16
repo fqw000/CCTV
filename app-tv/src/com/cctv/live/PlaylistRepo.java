@@ -77,7 +77,15 @@ final class PlaylistRepo {
     }
 
     /** 切列表或启动时调用；异步拉取，回调回主线程由调用方处理。 */
-    static void reload(final Cb cb) {
+    static void reload(final Cb cb) { reload(cb, null); }
+
+    /**
+     * V10.60/B2：缓存命中与网络完成回调去重。
+     *  - cb：首次就绪回调。缓存命中时立即触发（界面不等网络），无缓存时网络完成后触发一次。
+     *  - afterCacheCb：缓存已生效、网络刷新完成后的「轻量回调」。有此回调时网络完成不再重复
+     *    触发 cb（避免二次 reconnect / toast / 测速调度），只做数据刷新后的 UI 对齐；可为 null。
+     */
+    static void reload(final Cb cb, final Cb afterCacheCb) {
         final Sources.Playlist p = Sources.currentPlaylist();
         boundEpg = "";
         if (isBuiltin(p)) {
@@ -90,10 +98,12 @@ final class PlaylistRepo {
         final String url = p.url;
         activeUrl = url;
 
-        // 1) 缓存命中 → 立即出表（不阻塞界面）
+        // 1) 缓存命中 → 立即出表并回调（不阻塞界面）
+        final boolean[] cacheApplied = {false};
         List<Channels.Ch> cached = fromCache(url);
         if (cached != null && !cached.isEmpty()) {
             applyCustom(p, cached);
+            cacheApplied[0] = true;
             if (cb != null) cb.onDone(true, Channels.ALL.size(), null);
         }
 
@@ -136,8 +146,17 @@ final class PlaylistRepo {
                     public void run() {
                         if (ok) {
                             applyCustom(p, parsedF);
-                            if (cb != null) cb.onDone(true, Channels.ALL.size(), null);
-                        } else if (cb != null) {
+                            if (cacheApplied[0]) {
+                                // V10.60/B2：缓存命中已回调过 cb，网络完成只走轻量回调去重，
+                                // 不重复 reconnect / toast / 测速调度；无轻量回调则完全静默。
+                                if (afterCacheCb != null) {
+                                    afterCacheCb.onDone(true, Channels.ALL.size(), null);
+                                }
+                            } else if (cb != null) {
+                                cb.onDone(true, Channels.ALL.size(), null);
+                            }
+                        } else if (!cacheApplied[0] && cb != null) {
+                            // 缓存已生效的网络失败：静默保留缓存表，不再用错误回调打断用户。
                             cb.onDone(true, Channels.ALL.size(), errF == null ? "播放列表加载失败" : errF);
                         }
                     }
@@ -641,8 +660,7 @@ final class PlaylistRepo {
 
     /* ==================== V10.59：更新安全检测（格式白名单 + 内容正则 + 请求头补齐） ==================== */
 
-    private static final Pattern RE_HEAD = Pattern.compile("^\\s*#EXTM3U", Pattern.CASE_INSENSITIVE);
-    private static final Pattern RE_INF = Pattern.compile("#EXTINF\\s*:", Pattern.CASE_INSENSITIVE);
+    private static final Pattern RE_M3U = Pattern.compile("#EXTM3U", Pattern.CASE_INSENSITIVE);
     /** URL query / 响应文本里的请求头参数：ua / user-agent / referer。 */
     private static final Pattern RE_UA = Pattern.compile(
             "(?:^|[?&;\\s#])(?:ua|user-agent|useragent)\\s*=\\s*([^&\\s\"'#]+)", Pattern.CASE_INSENSITIVE);
@@ -650,22 +668,39 @@ final class PlaylistRepo {
             "(?:^|[?&;\\s#])(?:referer|referrer|rf)\\s*=\\s*([^&\\s\"'#]+)", Pattern.CASE_INSENSITIVE);
 
     /**
-     * V10.59：URL 格式白名单——只拉 m3u / m3u8 / txt 三种文件。
-     * 判断只看路径部分（去掉 ? 后的参数），避免把带 UA 等参数的合法地址误判。
+     * V10.60/B4：URL 格式白名单——路径里「包含」m3u / m3u8 / txt 即可。
+     * 不要求以这些字符结尾（可能是 list.m3u8?id=1 这种带参数地址），参数部分一并参与匹配。
      */
     static boolean allowedUrl(String url) {
         if (url == null || url.length() == 0) return false;
-        if (url.startsWith("file://")) url = url.substring(7);
-        int q = url.indexOf('?');
-        String path = (q >= 0 ? url.substring(0, q) : url).toLowerCase(Locale.US);
-        return path.endsWith(".m3u") || path.endsWith(".m3u8") || path.endsWith(".txt");
+        String path = url.toLowerCase(Locale.US);
+        return path.contains("m3u8") || path.contains("m3u") || path.contains("txt");
     }
 
-    /** V10.59：内容正则校验——响应必须是有效 IPTV m3u（#EXTM3U 头 + 至少一条 #EXTINF:）。 */
+    /**
+     * V10.60/B4：内容校验只取「文件头」——第一个频道（#EXTINF 行，或无 #EXTINF 时首个非注释行）
+     * 之前的注释/头信息段，含 #EXTM3U 等注释；第一个频道及其后全是频道信息，一律忽略。
+     * 不必整片做正则（列表可达上千行），也不依赖 #EXTINF。
+     */
     static boolean isValidPlaylistBody(String body) {
         if (body == null) return false;
-        if (!RE_HEAD.matcher(body).find()) return false;
-        return RE_INF.matcher(body).find();
+        String head = playlistHeader(body);
+        return RE_M3U.matcher(head).find();
+    }
+
+    /** 提取文件头：首个 #EXTINF 行之前的内容；无 #EXTINF 时取首个非注释非空行之前。 */
+    private static String playlistHeader(String body) {
+        if (body == null) return "";
+        String[] lines = body.split("\\r?\\n");
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i].trim();
+            if (line.length() == 0) { sb.append('\n'); continue; }
+            if (line.startsWith("#EXTINF") || !line.startsWith("#")) break;
+            if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') sb.append('\n');
+            sb.append(line);
+        }
+        return sb.toString();
     }
 
     /**
@@ -681,7 +716,9 @@ final class PlaylistRepo {
         boolean needRef = ref.length() == 0;
         if (!needUa && !needRef) return false;
 
-        String hay = (url == null ? "" : url) + "\n" + (body == null ? "" : body);
+        // V10.60/B4：嗅探范围收窄到 URL 参数 + 文件头（第一个频道之前的注释区），
+        // 频道行及其后全是频道信息，不参与嗅探，避免误抓频道 URL 里的同名参数。
+        String hay = (url == null ? "" : url) + "\n" + playlistHeader(body);
         if (needUa) {
             String v = groupOf(RE_UA, hay);
             if (v != null && v.length() > 0) { p.ua = decode(v); ua = p.ua; }

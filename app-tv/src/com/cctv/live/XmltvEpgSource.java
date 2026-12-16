@@ -37,6 +37,8 @@ final class XmltvEpgSource implements EpgSource {
 
     /** V10.44：完整下载并解析一份 XMLTV（支持 gzip），不做任何缓存写入。 */
     static XmlTv.Data download(Sources.EpgSource src) throws Exception {
+        // V10.60/B4：EPG 资源路径必须是 xml 文件（含 .gz），避免把任意链接当节目单拉。
+        if (!Sources.allowedEpgUrl(src.url)) throw new Exception("EPG 地址不是 xml 文件");
         String url = Sources.applyRawProxy(src.url);
         Map<String, String> h = new HashMap<String, String>();
         h.put("User-Agent", Sources.globalUa());

@@ -244,6 +244,10 @@ final class EpgRepo {
         final String tag = tagOf(src);
         try {
             if (Sources.isXmltv(src)) {
+                // V10.60/B4：EPG 源 URL 路径必须是 xml 文件，避免把任意链接当节目单拉。
+                if (!Sources.allowedEpgUrl(src.url)) {
+                    return new Object[]{Boolean.FALSE, "EPG 地址不是 xml 文件"};
+                }
                 final XmlTv.Data data = XmltvEpgSource.download(src);
                 if (data == null || data.programs.isEmpty()) {
                     return new Object[]{Boolean.FALSE, "节目单为空"};

@@ -133,10 +133,12 @@ public class MainActivity extends Activity {
         Diag.uiEnabled = Prefs.debug();
         Http.init(this);   // V10.13：恢复学到的成功 IP
         Sources.init(this); // EPG源 / 播放列表 / 全局UA
+        // V10.60/B1：先载入落盘测速结果，PlaylistRepo.init 建表时 Prefs.hideDead() 才能读到
+        // 已持久化的失效频道并即时过滤；原顺序（先建表后载入）导致启动首屏隐藏失效频道失效。
+        StreamCheck.init(this);   // V10.50：频道测速结果持久化
         PlaylistRepo.init(this); // V10.27：按当前播放列表构建活动频道表
         LogoRepo.init(this);
         EpgRepo.init(this);
-        StreamCheck.init(this);   // V10.50：频道测速结果持久化
         EpgRepo.setListener(new EpgRepo.Cb() {
             public void onLoaded(String channel) {
                 if (home != null) home.invalidate();
@@ -1808,6 +1810,21 @@ public class MainActivity extends Activity {
                     public void run() { startSpeedCheckCurrent(true); }
                 }, 2000L);
             }
+        }, new PlaylistRepo.Cb() {
+            // V10.60/B2：缓存命中已生效、网络刷新完成后的轻量回调——
+            // 不重复 reconnect / toast / 测速调度，只把 playing 对齐到在播频道 key 并刷新 UI。
+            public void onDone(boolean custom, int count, String error) {
+                if (error != null) return;   // 缓存已生效，网络失败静默保留
+                String key = streamKey != null && streamKey.length() > 0 ? streamKey : currentKey();
+                int idx = Channels.indexOf(key);
+                if (idx >= 0) { playing = idx; Prefs.lastKey(key); }
+                if (chScreen != null) chScreen.onEnterScreen();
+                if (guide != null) guide.onEnterScreen();
+                if (home != null) home.invalidate();
+                if (settings != null) settings.invalidate();
+                String bound = PlaylistRepo.takeBoundEpg();
+                if (bound.length() > 0) refreshEpg();
+            }
         });
     }
 
@@ -1818,6 +1835,12 @@ public class MainActivity extends Activity {
         LogoRepo.clearCache();
         StreamCheck.clearAll();   // V10.50：清除缓存时一并清除测速结果
         Http.clearDns();
+        // V10.60/B5：缓存清空后时间戳也要清掉，详情页不再显示"旧的上次更新时间"；
+        // 随后走自动更新流程重新拉取，成功时再写入新的时间戳。
+        Sources.clearUpdateTimes(null);
+        // 播放列表由 applyPlaylistChange→reload 重新拉取（成功时 toCache 写入新时间戳）。
+        // EPG 的 prefetch 路径不写时间戳，补一次按开关的自动更新流程以写回新时间。
+        scheduleEpgAutoUpdate(600L);
         // V10.35：reload 走静默模式，避免其回调的"播放列表已生效"覆盖"缓存已清除"提示。
         applyPlaylistChange(true);
         refreshEpg();
@@ -1827,6 +1850,8 @@ public class MainActivity extends Activity {
     /** V10.55：只清除全部 EPG 缓存（设置-管理电视指南-清除EPG缓存），不触碰播放列表/测速数据。 */
     void clearEpgCache() {
         EpgRepo.clearAll();
+        Sources.clearUpdateTimes("ep");    // V10.60/B5：清 EPG 缓存同时清 ep 更新时间戳
+        scheduleEpgAutoUpdate(600L);       // V10.60/B5：清后触发 EPG 自动更新写入新时间
         refreshEpg();
         toast("EPG 缓存已清除，正在重新加载");
     }

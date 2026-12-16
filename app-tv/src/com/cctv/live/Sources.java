@@ -8,6 +8,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 数据源管理：EPG 来源、播放列表、全局 User-Agent。
@@ -89,6 +90,22 @@ final class Sources {
         } catch (Throwable ignore) { return 0L; }
     }
 
+    /** V10.60/B5：清除上次更新时间戳（清缓存时调用，避免详情页仍显示旧时间）。
+     *  kind="pl"/"ep"，或 null 表示全部。 */
+    static void clearUpdateTimes(String kind) {
+        try {
+            JSONObject m = new JSONObject(sp.getString(KEY_LU, "{}"));
+            java.util.Iterator<String> it = m.keys();
+            List<String> drop = new ArrayList<String>();
+            while (it.hasNext()) {
+                String k = it.next();
+                if (kind == null || k.startsWith(kind + "_")) drop.add(k);
+            }
+            for (int i = 0; i < drop.size(); i++) m.remove(drop.get(i));
+            sp.edit().putString(KEY_LU, m.toString()).apply();
+        } catch (Throwable ignore) {}
+    }
+
     /* ==================== EPG 来源 ==================== */
 
     static List<EpgSource> epgSources() {
@@ -150,6 +167,18 @@ final class Sources {
         if (s == null) return false;
         String u = s.url == null ? "" : s.url.toLowerCase();
         return u.contains(".xml") || u.contains(".gz") || s.name.toLowerCase().contains("xmltv");
+    }
+
+    /**
+     * V10.60/B4：EPG 资源 URL 路径校验——必须是 xml 文件（含 .gz），与播放列表白名单同理。
+     * 只看路径部分（去掉 ? 参数），大小写不敏感；CNTV JSON API 不走此校验。
+     */
+    static boolean allowedEpgUrl(String url) {
+        if (url == null || url.length() == 0) return false;
+        String s = url.toLowerCase(Locale.US);
+        int q = s.indexOf('?');
+        String path = q >= 0 ? s.substring(0, q) : s;
+        return path.contains(".xml") || path.endsWith(".gz");
     }
 
     /* ==================== 播放列表 ==================== */
