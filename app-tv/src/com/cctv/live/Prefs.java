@@ -95,6 +95,10 @@ final class Prefs {
     static boolean autoUpdate() { return sp.getBoolean("auto_update", true); }
     static void autoUpdate(boolean v) { sp.edit().putBoolean("auto_update", v).apply(); }
 
+    /* V10.58/T4：启动后联网自动更新 EPG（默认开启），与按源 autoUpdate 叠加 */
+    static boolean epgAutoUpdate() { return sp.getBoolean("epg_auto_update", true); }
+    static void epgAutoUpdate(boolean v) { sp.edit().putBoolean("epg_auto_update", v).apply(); }
+
     /** 频道列表/播放器是否显示台标，默认开启。 */
     static boolean showLogo() { return sp.getBoolean("show_logo", true); }
     static void showLogo(boolean v) { sp.edit().putBoolean("show_logo", v).apply(); }

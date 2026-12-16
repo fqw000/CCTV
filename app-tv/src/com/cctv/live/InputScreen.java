@@ -31,9 +31,11 @@ final class InputScreen extends FrameLayout {
 
     private final LinearLayout panel;
     private final LinearLayout field1Row;
+    private final LinearLayout epgOffsetRow;  // V10.58：EPG 偏移量「文字+调整按钮」同一行
     private final TextView titleView, label1, label2, label3, errView;
     private final EditText field1, field2;
     private final TextView stepper;   // V10.53：EPG 偏移量步进器（左右键 ±5 分钟）
+    private boolean offsetAdjusting = false;  // V10.58：true=已进入调整模式，左右键才改数值
     private final TextView ok;
     private final GradientDrawable bgField1, bgField2, bgStep, bgOk;
     private final View divider;
@@ -50,6 +52,7 @@ final class InputScreen extends FrameLayout {
     private Cb3 cb3;
     private boolean pairMode = false;
     private boolean epgMode = false;   // V10.53：EPG 源模式（三字段：名称/URL/偏移量）
+    private boolean rowLayout = false; // V10.58：左右布局（EPG 源 + 添加播放列表共用 epgRow 容器）
     private int offsetMin = 0;
     private boolean urlField = false;
     private boolean nameRequired = true;
@@ -138,11 +141,14 @@ final class InputScreen extends FrameLayout {
         field2 = makeField(a, bgField2);
         addRow(field2, Ui.dp(40), Ui.dp(3), Ui.dp(18), 0, Ui.dp(18));
 
-        // V10.53：EPG 偏移量行（标签 + 步进器），仅在 epgMode 显示
+        // V10.58/T11：EPG 偏移量——「文字 + 调整按钮」放同一行（标签左、按钮右），仅 epgMode 显示
+        epgOffsetRow = new LinearLayout(a);
+        epgOffsetRow.setOrientation(LinearLayout.HORIZONTAL);
+        epgOffsetRow.setVisibility(View.GONE);
         label3 = makeLabel(a);
-        label3.setText("EPG 偏移量（左右键 ±5 分钟）");
-        label3.setVisibility(View.GONE);
-        addRow(label3, Ui.dp(18), Ui.dp(10), Ui.dp(18), 0, Ui.dp(18));
+        label3.setText("EPG 偏移量");
+        label3.setGravity(Gravity.CENTER_VERTICAL);
+        epgOffsetRow.addView(label3, new LinearLayout.LayoutParams(Ui.dp(92), LayoutParams.MATCH_PARENT));
         bgStep = fieldBg();
         stepper = new TextView(a);
         stepper.setTextColor(Color.WHITE);
@@ -151,7 +157,8 @@ final class InputScreen extends FrameLayout {
         stepper.setGravity(Gravity.CENTER);
         stepper.setPadding(Ui.dp(10), Ui.dp(4), Ui.dp(10), Ui.dp(4));
         stepper.setVisibility(View.GONE);
-        addRow(stepper, Ui.dp(40), Ui.dp(3), Ui.dp(18), 0, Ui.dp(18));
+        epgOffsetRow.addView(stepper, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
+        addRow(epgOffsetRow, Ui.dp(40), Ui.dp(10), Ui.dp(18), 0, Ui.dp(18));
 
         errView = new TextView(a);
         errView.setTextColor(0xFFFF8A70);
@@ -224,13 +231,13 @@ final class InputScreen extends FrameLayout {
         return row;
     }
 
-    /** EPG 模式下当前使用的字段（左右布局用 epgField*，其余用 field*）。 */
+    /** 当前使用的字段（左右布局用 epgField*，其余用 field*）。 */
     private EditText curField(int idx) {
-        if (epgMode) return idx == 0 ? epgField1 : epgField2;
+        if (rowLayout) return idx == 0 ? epgField1 : epgField2;
         return idx == 0 ? field1 : field2;
     }
     private GradientDrawable curBg(int idx) {
-        if (epgMode) return idx == 0 ? bgEpgField1 : bgEpgField2;
+        if (rowLayout) return idx == 0 ? bgEpgField1 : bgEpgField2;
         return idx == 0 ? bgField1 : bgField2;
     }
 
@@ -386,23 +393,26 @@ final class InputScreen extends FrameLayout {
         if (hasHint) label1.setText(hint);
     }
 
-    /** 双字段模式：名称 + URL，同一页面（UHF 表单）。 */
+    /** 双字段模式：名称 + URL，同一页面（UHF 表单）。V10.58：改左右布局（每组文字+输入框一行）。 */
     void openPair(String t, String nInit, String uInit, Cb2 callback) {
         pairMode = true;
-        cb2 = callback; cb = null;
+        rowLayout = true;   // V10.58：复用左右布局容器
+        cb2 = callback; cb = null; cb3 = null;
         setupCommon(t, "pair");
         titleView.setText(t == null ? "" : t);
-        label1.setText("名称");
-        label2.setText("URL 地址");
-        label1.setVisibility(View.VISIBLE);
-        label2.setVisibility(View.VISIBLE);
-        field1.setVisibility(View.VISIBLE);
-        field2.setVisibility(View.VISIBLE);
-        field1.setHint("例如：我的节目源");
-        field2.setHint("i.e. https://example.com/epg.xml");
-        field1.setText(nInit == null ? "" : nInit);
-        field2.setText(uInit == null ? "https://" : uInit);
-        field1.setSelection(field1.length());
+        epgLabel1.setText("名称");
+        epgLabel2.setText("URL 地址");
+        epgRow.setVisibility(View.VISIBLE);
+        label1.setVisibility(View.GONE);
+        field1Row.setVisibility(View.GONE);
+        label2.setVisibility(View.GONE);
+        field2.setVisibility(View.GONE);
+        epgOffsetRow.setVisibility(View.GONE);   // 添加播放列表无偏移量行
+        epgField1.setHint("例如：我的节目源");
+        epgField2.setHint("i.e. https://example.com/list.m3u8");
+        epgField1.setText(nInit == null ? "" : nInit);
+        epgField2.setText(uInit == null ? "https://" : uInit);
+        epgField1.setSelection(epgField1.length());
         ok.setText("保存");
         attachOkBottom();
         urlField = true;
@@ -416,6 +426,7 @@ final class InputScreen extends FrameLayout {
     void openEpgPair(String t, String nInit, String uInit, int offset, Cb3 callback) {
         epgMode = true;
         pairMode = true;
+        rowLayout = true;   // V10.58：EPG 源也走左右布局
         cb3 = callback; cb2 = null; cb = null;
         offsetMin = Sources.EpgSource.clampOffset(offset);
         setupCommon(t, "pair");
@@ -428,8 +439,9 @@ final class InputScreen extends FrameLayout {
         field1Row.setVisibility(View.GONE);
         label2.setVisibility(View.GONE);
         field2.setVisibility(View.GONE);
-        label3.setVisibility(View.VISIBLE);
+        epgOffsetRow.setVisibility(View.VISIBLE);
         stepper.setVisibility(View.VISIBLE);
+        offsetAdjusting = false;
         refreshStepper();
         epgField1.setHint("例如：我的节目源");
         epgField2.setHint("i.e. https://example.com/epg.xml");
@@ -446,7 +458,11 @@ final class InputScreen extends FrameLayout {
     }
 
     private void refreshStepper() {
-        stepper.setText("−        " + offsetMin + " 分钟        +");
+        // V10.58/T11：调整模式下用橙色高亮提示用户左右键已激活
+        stepper.setText(offsetAdjusting
+                ? "<    " + offsetMin + " 分钟    >"
+                : "−        " + offsetMin + " 分钟        +");
+        stepper.setTextColor(offsetAdjusting ? Ui.ACCENT : Color.WHITE);
     }
 
     private static String hintFor(String type) {
@@ -462,8 +478,8 @@ final class InputScreen extends FrameLayout {
                 ? InputType.TYPE_TEXT_VARIATION_URI : InputType.TYPE_CLASS_TEXT;
         field2.setInputType(it);
         epgField2.setInputType(it);
-        if (!epgMode) {
-            // V10.57：非 EPG 模式恢复垂直字段布局，隐藏左右布局行
+        if (!rowLayout) {
+            // V10.58：非左右布局模式（单字段 open）恢复垂直字段布局，隐藏左右布局行
             epgRow.setVisibility(View.GONE);
             label1.setVisibility(View.VISIBLE);
             field1Row.setVisibility(View.VISIBLE);
@@ -473,7 +489,7 @@ final class InputScreen extends FrameLayout {
     }
 
     private void showAndIme() {
-        (epgMode ? epgField1 : field1).postDelayed(new Runnable() {
+        curField(0).postDelayed(new Runnable() {
             public void run() {
                 if (focus == 0) curField(0).requestFocus();
                 showIme(curField(focus <= 1 ? focus : 0));
@@ -569,8 +585,12 @@ final class InputScreen extends FrameLayout {
         setVisibility(View.GONE);
         cb = null; cb2 = null; cb3 = null;
         epgMode = false;
-        label3.setVisibility(View.GONE);
+        pairMode = false;
+        rowLayout = false;
+        epgRow.setVisibility(View.GONE);
+        epgOffsetRow.setVisibility(View.GONE);
         stepper.setVisibility(View.GONE);
+        offsetAdjusting = false;
     }
 
     private void done() {
@@ -602,19 +622,33 @@ final class InputScreen extends FrameLayout {
      */
     boolean handleKey(int keyCode, KeyEvent e) {
         int max = fieldCount();
-        EditText cur = (pairMode && focus <= 1) ? curField(focus) : null;
-        // V10.53：EPG 偏移量步进器聚焦时，左右键 ±5 分钟（V10.57 左右布局下仍是上下两行，
-        // 焦点逻辑与双字段一致：上下键在字段间移动、左右键移光标）。
+        // V10.58/T1：统一所有输入框的光标逻辑——单/双字段都用当前焦点字段做「到边缘再跳焦点」判断。
+        // 原实现仅 pairMode 才取 cur，单字段模式 cur=null，光标到右边缘不会跳到按钮。
+        // epgMode focus==2 是偏移量步进器，已在上方单独处理左右±5。
+        EditText cur = (focus < max) ? curField(focus) : null;
+        // V10.58/T11：EPG 偏移量步进器——焦点在按钮上先按「确定」进入调整模式，
+        // 进入后左右键才 ±5 分钟；按「返回」退出调整模式（不收起整个弹窗）。
         if (epgMode && focus == 2) {
-            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                offsetMin = Sources.EpgSource.clampOffset(offsetMin - 5);
-                refreshStepper();
-                return true;
+            if (offsetAdjusting) {
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    offsetMin = Sources.EpgSource.clampOffset(offsetMin - 5);
+                    refreshStepper();
+                    return true;
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    offsetMin = Sources.EpgSource.clampOffset(offsetMin + 5);
+                    refreshStepper();
+                    return true;
+                }
+                if (keyCode == KeyEvent.KEYCODE_BACK) {
+                    offsetAdjusting = false;
+                    refreshStepper();
+                    return true;
+                }
             }
-            if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                offsetMin = Sources.EpgSource.clampOffset(offsetMin + 5);
-                refreshStepper();
-                return true;
+            // 未进入调整模式：左右键不吞（留给上下切换），确定键在下方 CENTER 分支进入调整
+            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                return true;   // 步进器上左右键不移动焦点，也不改数值
             }
         }
         switch (keyCode) {
@@ -682,8 +716,15 @@ final class InputScreen extends FrameLayout {
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
                 if (epgMode && focus == 2) {
-                    focus = max;   // V10.53：步进器上按确定 → 移到保存按钮
-                    applyFocus();
+                    // V10.58/T11：第一次确定进入调整模式（左右键改数值），再按确定才到保存按钮
+                    if (!offsetAdjusting) {
+                        offsetAdjusting = true;
+                        refreshStepper();
+                    } else {
+                        offsetAdjusting = false;
+                        focus = max;
+                        applyFocus();
+                    }
                     return true;
                 }
                 if (focus < max) {

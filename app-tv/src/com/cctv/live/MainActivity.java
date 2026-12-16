@@ -1586,12 +1586,25 @@ public class MainActivity extends Activity {
         public void run() { silentUpdateResources(); }
     };
 
+    // V10.58/T4：EPG 自动更新（独立开关，不受播放列表 autoUpdate 影响）
+    private final Runnable epgAutoUpdateTask = new Runnable() {
+        public void run() { EpgRepo.autoRefreshAll(); }
+    };
+
+    void scheduleEpgAutoUpdate(long delay) {
+        ui.removeCallbacks(epgAutoUpdateTask);
+        if (!Prefs.epgAutoUpdate()) return;
+        ui.postDelayed(epgAutoUpdateTask, delay);
+    }
+
     /**
      * 启动资源编排：
      * - 缓存有效 / 内置官方：Channels.ALL 已是缓存表，立即可播，不弹提示、不等待；延迟后静默更新。
      * - 缓存失效：启动时才请求当前生效列表（过程条），拿到后立即定位可播，随后同样静默更新。
      */
     void bootstrapResources() {
+        // V10.58/T4：EPG 自动更新独立调度，与播放列表加载并行、不阻塞起播
+        scheduleEpgAutoUpdate(3500L);
         Sources.Playlist p = Sources.currentPlaylist();
         final String wantedKey = currentKey();
         if (PlaylistRepo.hasUsableCache(p)) {
@@ -1662,6 +1675,17 @@ public class MainActivity extends Activity {
 
     /** V10.50：隐藏失效频道开关切换后，按缓存重建频道表（含过滤）。 */
     void reapplyChannelTable() { reloadChannelsFromCache(); }
+
+    /** V10.58/T5：隐藏失效频道开启时，若当前列表尚无测速结果则后台触发一次测速。 */
+    void ensureSpeedForCurrent() {
+        Sources.Playlist p = Sources.currentPlaylist();
+        if (Sources.isBuiltinUrl(p.url)) return;   // 内置官方不测速
+        String tag = StreamCheck.listTag(p.url);
+        if (StreamCheck.lastCheckAt(tag) > 0) return;   // 已有结果，不重复测
+        ui.postDelayed(new Runnable() {
+            public void run() { startSpeedCheckCurrent(true); }
+        }, 300L);
+    }
 
     /** V10.50：对当前生效播放列表做后台测速（silent=true 不弹过程提示）。 */
     void startSpeedCheckCurrent(final boolean silent) {

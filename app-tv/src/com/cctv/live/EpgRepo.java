@@ -199,6 +199,27 @@ final class EpgRepo {
     }
 
     /**
+     * V10.58/T4：启动后台自动更新 EPG——严格按每个源的 autoUpdate 开关过滤，
+     * 当前生效源也尊重其开关（与手动「更新所有EPG」强制刷当前源不同）。
+     * 静默执行，无需 UI 回调。
+     */
+    static void autoRefreshAll() {
+        if (!Prefs.epgAutoUpdate()) return;
+        final List<Sources.EpgSource> list = Sources.epgSources();
+        final String d = dayKey();
+        final int cur = Sources.epgSel();
+        POOL.execute(new Runnable() {
+            public void run() {
+                for (int i = 0; i < list.size(); i++) {
+                    Sources.EpgSource src = list.get(i);
+                    if (!src.autoUpdate) continue;               // 按源开关，当前源同样遵守
+                    refreshOne(src, d, i == cur);
+                }
+            }
+        });
+    }
+
+    /**
      * 刷新单个 EPG 源。返回 {Boolean ok, String message}。
      * 只有下载并解析出有效节目单后才写入缓存；失败时不动任何已有缓存。
      */
@@ -210,6 +231,10 @@ final class EpgRepo {
                 if (data == null || data.programs.isEmpty()) {
                     return new Object[]{Boolean.FALSE, "节目单为空"};
                 }
+                // V10.58/T10：只要成功下载到节目数据就记录更新时间——
+                // 原实现把 touchUpdate 放在 keys.isEmpty() 之后，fanmingming 的 e.xml
+                // 若 tvg-id 没匹配上任何频道，就提前 return 导致「上次更新」始终不显示。
+                Sources.touchUpdate("ep", src.url);
                 final List<String> keys = new ArrayList<String>();
                 final List<List<Program>> vals = new ArrayList<List<Program>>();
                 for (int i = 0; i < Channels.ALL.size(); i++) {
