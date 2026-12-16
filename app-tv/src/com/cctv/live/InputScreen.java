@@ -52,7 +52,8 @@ final class InputScreen extends FrameLayout {
 
     InputScreen(MainActivity a) {
         super(a);
-        setBackgroundColor(0xE808080A);
+        // V10.55：提高遮罩不透明度，避免焦点在「确定」按钮时底层卡片焦点态（白底）从弹窗边缘透出
+        setBackgroundColor(0xFA08080A);
         setVisibility(View.GONE);
         setClickable(true);
 
