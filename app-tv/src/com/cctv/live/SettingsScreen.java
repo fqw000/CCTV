@@ -29,6 +29,7 @@ final class SettingsScreen extends Screen {
         float y;
         boolean focusable;
         boolean chevron;                // V10.44：仅确有下一级页面的菜单才画 >
+        int group;                      // V10.48：所属分组序号（HEADER 顺序）
     }
 
     // V10.29：UHF 分组卡片布局常量
@@ -44,6 +45,10 @@ final class SettingsScreen extends Screen {
     private final List<Integer> focusables = new ArrayList<Integer>();
     private int focusIdx = 0;
     private float scroll = 0;
+
+    /** V10.48：设置主页左右分栏——左栏分组导航，右栏该分组的子菜单。 */
+    private int mainGroup = 0;          // 当前分组索引（对应 HEADER 顺序）
+    private boolean mainLeft = false;   // true=焦点在左栏分组，false=焦点在右栏菜单项
 
     private int sel = 0;
     private int editingIndex = 0;
@@ -150,12 +155,18 @@ final class SettingsScreen extends Screen {
         fileEntries.clear();
         build();
         focusIdx = 0;
+        mainGroup = 0;
+        mainLeft = false;
         scroll = 0;
         invalidate();
     }
 
+    /** V10.48：build 期间记录当前分组序号，供左右分栏分组导航使用。 */
+    private int buildGroup = -1;
+
     private void build() {
         items.clear(); focusables.clear();
+        buildGroup = -1;
 
         head("界面");
         row("焦点预热", "焦点停留即预取线路，默认开启", TOGGLE, A_PREVIEW).icon = Icons.BULB;
@@ -202,6 +213,11 @@ final class SettingsScreen extends Screen {
             it.chevron = it.action == A_EPG_MANAGE || it.action == A_PL_MANAGE
                     || it.action == A_UA || it.action == A_ADV || it.action == A_CAT;
         }
+        // V10.48：约束焦点落在当前分组内，避免二级页返回后右栏无焦点高亮。
+        if (mainGroup < 0) mainGroup = 0;
+        if (mainGroup >= groupCount()) mainGroup = groupCount() - 1;
+        if (focusIdx < groupFirstFocus(mainGroup) || focusIdx > groupLastFocus(mainGroup))
+            focusIdx = groupFirstFocus(mainGroup);
     }
 
     private String appVersion() {
@@ -211,16 +227,35 @@ final class SettingsScreen extends Screen {
     }
 
     private void head(String title) {
+        buildGroup++;
         Item it = new Item();
         it.kind = HEADER; it.title = title; it.focusable = false;
+        it.group = buildGroup;
         items.add(it);
     }
 
     private Item row(String title, String desc, int kind, int action) {
         Item it = new Item();
         it.kind = kind; it.title = title; it.desc = desc; it.action = action; it.focusable = true;
+        it.group = buildGroup;
         items.add(it); focusables.add(items.size() - 1);
         return it;
+    }
+
+    /** V10.48：分组数量（= HEADER 数），以及某分组的首个可聚焦项在 focusables 中的下标。 */
+    private int groupCount() { return buildGroup + 1; }
+    private int groupFirstFocus(int g) {
+        for (int k = 0; k < focusables.size(); k++) {
+            if (items.get(focusables.get(k)).group == g) return k;
+        }
+        return 0;
+    }
+    private int groupLastFocus(int g) {
+        int last = groupFirstFocus(g);
+        for (int k = 0; k < focusables.size(); k++) {
+            if (items.get(focusables.get(k)).group == g) last = k;
+        }
+        return last;
     }
 
     /** 列表可用区顶部：标题（panelTop+10 起、约 34dp 高）下方留 10dp 间距。 */
@@ -346,80 +381,114 @@ final class SettingsScreen extends Screen {
         if (mode == M_CAT) { drawCatManage(c); return; }
         if (mode == M_FILE) { drawFilePicker(c); return; }
 
-        layout();
+        drawMainSplit(c);
+    }
+
+    /** V10.48：设置主页左右分栏（苹果设置风格）——左栏分组导航，右栏当前分组子菜单。 */
+    private void drawMainSplit(Canvas c) {
         float x0 = cx(), w = cw();
         float contentTop = titleBar(c, "设置", tH1);
+
+        int gc = groupCount();
+        if (mainGroup < 0) mainGroup = 0;
+        if (mainGroup >= gc) mainGroup = gc - 1;
+
+        float navW = Math.min(Ui.dpf(176), w * 0.34f);
+        float gap = Ui.dpf(14);
+        float navX = x0, navRight = navX + navW;
+        float menuX = navRight + gap;
+        float menuW = x0 + w - menuX;
+
+        // 两栏之间的竖直细分割线
+        c.drawRect(navRight + gap / 2f, contentTop, navRight + gap / 2f + Ui.dpf(0.7f),
+                panelBottom - Ui.dpf(16), pSep);
+
+        // ---- 左栏：分组导航卡片 ----
+        float navY = contentTop + Ui.dpf(4);
+        float navRowH = Ui.dpf(40);
+        Ui.rr(c, navX, navY, navRight, navY + gc * navRowH + Ui.dpf(6), Ui.dpf(10), pCard);
+        for (int g = 0; g < gc; g++) {
+            String gname = "";
+            for (int i = 0; i < items.size(); i++) {
+                Item h = items.get(i);
+                if (h.kind == HEADER && h.group == g) { gname = h.title; break; }
+            }
+            float yy = navY + g * navRowH;
+            boolean gf = hasFocus() && mainLeft && g == mainGroup;
+            boolean gsel = g == mainGroup;
+            if (gf) Ui.rr(c, navX + Ui.dpf(3), yy + Ui.dpf(2), navRight - Ui.dpf(3),
+                    yy + navRowH - Ui.dpf(2), Ui.dpf(8), pRowF);
+            else if (gsel) Ui.rr(c, navX + Ui.dpf(3), yy + Ui.dpf(2), navRight - Ui.dpf(3),
+                    yy + navRowH - Ui.dpf(2), Ui.dpf(8), pRow);
+            Paint gp = gf ? tRowF : (gsel ? tRow : tSec);
+            Ui.textLeft(c, Ui.cut(gname, gp, navW - Ui.dpf(28)),
+                    navX + Ui.dpf(14), yy + navRowH / 2f, gp);
+            if (g > 0)
+                c.drawRect(navX + Ui.dpf(10), yy, navRight - Ui.dpf(10), yy + Ui.dpf(0.6f), pSep);
+        }
+
+        // ---- 右栏：当前分组的子菜单 ----
+        String curTitle = "";
+        for (int i = 0; i < items.size(); i++) {
+            Item h = items.get(i);
+            if (h.kind == HEADER && h.group == mainGroup) { curTitle = h.title; break; }
+        }
+        float ry = contentTop + Ui.dpf(4);
+        c.drawText(curTitle, menuX + Ui.dpf(2), ry + Ui.dpf(10), tH2);
+        ry += Ui.dpf(20);
+
+        List<Integer> groupItems = new ArrayList<Integer>();
+        for (int k = 0; k < focusables.size(); k++) {
+            int idx = focusables.get(k);
+            if (items.get(idx).group == mainGroup) groupItems.add(idx);
+        }
+        float rh = Ui.dpf(ROW_H);
+        if (!groupItems.isEmpty())
+            Ui.rr(c, menuX, ry, menuX + menuW, ry + groupItems.size() * rh, Ui.dpf(10), pCard);
 
         int focusedItem = -1;
         if (focusIdx >= 0 && focusIdx < focusables.size()) focusedItem = focusables.get(focusIdx);
 
-        // V10.29：UHF 分组卡片——先画每组深灰卡片底与行间细分割线，再画行内容。
-        float cardTop = -1f, cardBot = -1f;
-        for (int i = 0; i < items.size(); i++) {
+        for (int k = 0; k < groupItems.size(); k++) {
+            int i = groupItems.get(k);
             Item it = items.get(i);
-            float y = it.y - scroll;
-            if (y > H || y + Ui.dpf(ROW_H) < contentTop) continue;
-            if (it.kind == HEADER) {
-                if (cardTop >= 0) Ui.rr(c, x0, cardTop, x0 + w, cardBot, Ui.dpf(10), pCard);
-                cardTop = y + Ui.dpf(HEAD_H) - Ui.dpf(6);
-                cardBot = -1f;
-                c.drawText(it.title, x0 + Ui.dpf(2), y + Ui.dpf(14), tSec);
-                continue;
-            }
-            if (cardTop < 0) cardTop = y;
-            cardBot = y + Ui.dpf(ROW_H);
-        }
-        if (cardTop >= 0 && cardBot >= 0) Ui.rr(c, x0, cardTop, x0 + w, cardBot, Ui.dpf(10), pCard);
+            float y = ry + k * rh;
+            boolean f = hasFocus() && !mainLeft && i == focusedItem;
+            if (f) Ui.rr(c, menuX, y, menuX + menuW, y + rh, Ui.dpf(10), pRowF);
+            if (k > 0)
+                c.drawRect(menuX + Ui.dpf(12), y, menuX + menuW - Ui.dpf(12), y + Ui.dpf(0.6f), pSep);
 
-        for (int i = 0; i < items.size(); i++) {
-            Item it = items.get(i);
-            float y = it.y - scroll;
-            if (y < contentTop - Ui.dpf(HEAD_H) || y > H - Ui.dpf(8)) continue;
-            if (it.kind == HEADER) continue;
-
-            boolean f = hasFocus() && i == focusedItem;
-            float rh = Ui.dpf(ROW_H);
-            if (f) Ui.rr(c, x0, y, x0 + w, y + rh, Ui.dpf(10), pRowF);
-            // V10.31：分割线画在焦点底之上，焦点行也能看到相邻行分界（UHF）
-            boolean firstOfGroup = (i == 0 || items.get(i - 1).kind == HEADER);
-            if (!firstOfGroup)
-                c.drawRect(x0 + Ui.dpf(12), y, x0 + w - Ui.dpf(12), y + Ui.dpf(0.6f), pSep);
-
-            // V10.30：图标与文字块以同一行中心 cy 垂直居中对齐
             float cy = y + rh / 2f;
             if (it.icon != 0)
-                Icons.draw(c, it.icon, x0 + Ui.dpf(22), cy, Ui.dpf(15),
+                Icons.draw(c, it.icon, menuX + Ui.dpf(16), cy, Ui.dpf(15),
                         f ? 0xFF0A0A0B : Ui.TEXT2, 1.7f);
 
-            float tx = x0 + Ui.dpf(42);
+            float tx = menuX + Ui.dpf(36);
             boolean hasDesc = it.desc != null && it.desc.length() > 0;
             Paint tp = f ? tRowF : tRow, dp = f ? tDescF : tDesc;
             if (hasDesc) {
-                // 标题与描述两行的视觉中心对齐图标 cy
                 c.drawText(it.title, tx, cy - Ui.dpf(2), tp);
-                c.drawText(Ui.cut(it.desc, dp, w - Ui.dpf(190)), tx, cy + Ui.dpf(11), dp);
+                c.drawText(Ui.cut(it.desc, dp, menuW - Ui.dpf(168)), tx, cy + Ui.dpf(11), dp);
             } else Ui.textLeft(c, it.title, tx, cy, tp);
 
-            float rx = x0 + w - Ui.dpf(14);
+            float valueRight = menuX + menuW - Ui.dpf(12);
             if (it.kind == TOGGLE) {
                 boolean on = toggleOn(it.action);
                 float tw = Ui.dpf(30), th = Ui.dpf(17);
                 float ty = y + (rh - th) / 2f;
-                Ui.rr(c, rx - tw, ty, rx, ty + th, th / 2f, on ? pTrackOn : pTrack);
+                Ui.rr(c, valueRight - tw, ty, valueRight, ty + th, th / 2f, on ? pTrackOn : pTrack);
                 float kr = th / 2f - Ui.dpf(1.5f);
-                float kx = on ? rx - th / 2f : rx - tw + th / 2f;
+                float kx = on ? valueRight - th / 2f : valueRight - tw + th / 2f;
                 c.drawCircle(kx, ty + th / 2f, kr, pKnob);
             } else if (it.kind == VALUE) {
-                String v = Ui.cut(valueOf(it), f ? tValF : tVal, Ui.dpf(210));
+                String v = Ui.cut(valueOf(it), f ? tValF : tVal, Ui.dpf(120));
                 Paint vp = f ? tValF : tVal;
                 float vw = vp.measureText(v);
-                // V10.31：右侧值文字按字体度量居中，与箭头共用行中心 cy。
-                float vRight = it.chevron ? rx - Ui.dpf(14) : rx;
-                Ui.textLeft(c, v, vRight - vw, y + rh / 2f, vp);
-                if (it.chevron) {
-                    Icons.draw(c, Icons.CHEVRON, rx - Ui.dpf(2), y + rh / 2f, Ui.dpf(9),
+                float vRight = it.chevron ? valueRight - Ui.dpf(12) : valueRight;
+                Ui.textLeft(c, v, vRight - vw, cy, vp);
+                if (it.chevron)
+                    Icons.draw(c, Icons.CHEVRON, valueRight - Ui.dpf(2), cy, Ui.dpf(9),
                             f ? 0xFF3A3A3E : 0xFF6E6E73, 1.4f);
-                }
             }
             // ACTION 项没有二级菜单，不画 >
         }
@@ -1236,22 +1305,39 @@ final class SettingsScreen extends Screen {
             invalidate(); return true;
         }
 
+        // V10.48：主页左右分栏导航。左栏切换分组，右栏在当前分组内移动菜单项。
+        int gc = groupCount();
         switch (keyCode) {
             case KeyEvent.KEYCODE_DPAD_UP:
-                if (focusIdx > 0) { focusIdx--; ensureVisible(); invalidate(); }
-                return true;
+                if (mainLeft) {
+                    mainGroup = Math.max(0, mainGroup - 1);
+                    focusIdx = groupFirstFocus(mainGroup);
+                } else if (focusIdx > groupFirstFocus(mainGroup)) focusIdx--;
+                invalidate(); return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                if (focusIdx < focusables.size() - 1) { focusIdx++; ensureVisible(); invalidate(); }
-                return true;
+                if (mainLeft) {
+                    mainGroup = Math.min(gc - 1, mainGroup + 1);
+                    focusIdx = groupFirstFocus(mainGroup);
+                } else if (focusIdx < groupLastFocus(mainGroup)) focusIdx++;
+                invalidate(); return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:
+                if (!mainLeft) { mainLeft = true; invalidate(); }
+                return true;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (mainLeft) { mainLeft = false; invalidate(); }
+                return true;
             case KeyEvent.KEYCODE_BACK:
                 act.goHome(); return true;
-            case KeyEvent.KEYCODE_DPAD_RIGHT:
-                return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                activate(); return true;
+                if (mainLeft) {
+                    // 左栏确定 → 进入右栏当前分组的首个菜单项
+                    mainLeft = false;
+                    focusIdx = groupFirstFocus(mainGroup);
+                    invalidate();
+                } else activate();
+                return true;
             default:
                 return false;
         }
