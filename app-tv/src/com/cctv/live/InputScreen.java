@@ -52,10 +52,15 @@ final class InputScreen extends FrameLayout {
 
     InputScreen(MainActivity a) {
         super(a);
-        // V10.55：提高遮罩不透明度，避免焦点在「确定」按钮时底层卡片焦点态（白底）从弹窗边缘透出
-        setBackgroundColor(0xFA08080A);
+        // V10.55：遮罩维持 E8。真因不是遮罩偏浅，而是焦点切到「确定」按钮后回落到
+        // 底层设置页、把卡片画成焦点态白底；修复见下方 setFocusable 与 applyFocus 的 requestFocus。
+        setBackgroundColor(0xE808080A);
         setVisibility(View.GONE);
         setClickable(true);
+        // V10.55：自身可持有焦点，焦点切到「确定」按钮时由本 View 持焦，
+        // 避免焦点回落到设置页导致底层卡片重绘为焦点态白底（看起来像背景溢出）
+        setFocusable(true);
+        setFocusableInTouchMode(true);
 
         // V10.31：垂直流式布局，软键盘 adjustResize 时控件自然排列，不再重叠。
         // 面板改为固定上限宽度并水平居中，减少右侧空白；高度由内容决定。
@@ -436,9 +441,11 @@ final class InputScreen extends FrameLayout {
         ok.setTextColor(onBtn ? 0xFF0A0A0B : Color.WHITE);
         if (onBtn || (epgMode && focus == 2)) {
             hideIme();
-            // 焦点在按钮/步进器时不再让输入框持有焦点，避免字母键误输入
+            // 焦点在按钮/步进器时不再让输入框持有焦点，避免字母键误输入；
+            // V10.55：由本弹窗 View 接管焦点，防止焦点回落到设置页画出焦点态白卡片（背景溢出）
             field1.clearFocus();
             field2.clearFocus();
+            requestFocus();
         } else {
             EditText f = focus == 0 ? field1 : field2;
             if (f.getVisibility() == View.VISIBLE) f.requestFocus();
