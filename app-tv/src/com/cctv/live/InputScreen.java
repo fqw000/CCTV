@@ -47,7 +47,7 @@ final class InputScreen extends FrameLayout {
     private boolean urlField = false;
     private boolean nameRequired = true;
     private int focus = 0;   // 字段索引 0/1/2，==字段数 时为主按钮
-    /** V10.44：软键盘遮挡时弹窗整体上移的偏移量（px）。 */
+    /** V10.44/V10.54：软键盘遮挡时弹窗上移量（px），只保证焦点输入框露出。 */
     private int imeInset = 0;
 
     InputScreen(MainActivity a) {
@@ -237,7 +237,7 @@ final class InputScreen extends FrameLayout {
         }
     };
 
-    /** V10.44：软键盘弹出时把整个面板上移，避免遮挡输入框；收起后恢复。 */
+    /** V10.44/V10.54：软键盘弹出时上移面板，只保证「当前焦点输入框」露出；收起后复位。 */
     void setImeInset(int px) {
         if (px < 0) px = 0;
         if (px == imeInset) return;
@@ -245,13 +245,34 @@ final class InputScreen extends FrameLayout {
         applyImeShift();
     }
 
+    /**
+     * V10.54：以焦点输入框的底部为基准，把它顶到键盘上方可见区。
+     * 保存按钮在输入阶段用不到（结束输入键盘收起后自然露出），故不做整面板压缩。
+     */
     private void applyImeShift() {
         if (panel == null) return;
         if (imeInset <= 0) { panel.setTranslationY(0f); return; }
-        float targetBottom = getHeight() - imeInset - Ui.dpf(14);
-        float shift = panel.getBottom() - targetBottom;
+        // 当前正在输入的字段：focus==0 → field1，其余输入框字段 → field2
+        EditText active = null;
+        if ((pairMode || epgMode)) {
+            if (focus == 0) active = field1;
+            else if (focus == 1) active = field2;
+        } else {
+            active = field1;
+        }
+        if (active == null || active.getVisibility() != View.VISIBLE) return;
+
+        // 面板顶部当前位置（未平移前的真实位置 = getTop - 现有 translationY）
+        float panelTopBase = panel.getTop() - panel.getTranslationY();
+        // 焦点输入框底部相对面板顶部的偏移（含其所在行的 margin）
+        float fieldBottomInPanel = active.getBottom() - panel.getTop();
+        float fieldBottomBase = panelTopBase + fieldBottomInPanel;
+        // 键盘上沿之上留 10dp 余量
+        float targetBottom = getHeight() - imeInset - Ui.dpf(10);
+        float shift = fieldBottomBase - targetBottom;
         if (shift < 0) shift = 0;
-        float maxShift = Math.max(0f, panel.getTop() - Ui.dpf(8));
+        // 面板顶部最多上移到屏幕顶留 4dp
+        float maxShift = Math.max(0f, panelTopBase - Ui.dpf(4));
         if (shift > maxShift) shift = maxShift;
         panel.setTranslationY(-shift);
     }
@@ -413,6 +434,12 @@ final class InputScreen extends FrameLayout {
         } else {
             EditText f = focus == 0 ? field1 : field2;
             if (f.getVisibility() == View.VISIBLE) f.requestFocus();
+        }
+        // V10.54：焦点在输入框间切换时，按新焦点重新对齐键盘上沿
+        if (imeInset > 0 && !onBtn && !(epgMode && focus == 2)) {
+            panel.post(new Runnable() {
+                public void run() { applyImeShift(); }
+            });
         }
     }
 

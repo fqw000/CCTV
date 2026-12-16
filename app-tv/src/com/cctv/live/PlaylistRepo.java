@@ -653,6 +653,7 @@ final class PlaylistRepo {
                 a.put(o);
             }
             sp.edit().putString(cacheKey(url), a.toString()).apply();
+            Sources.touchUpdate("pl", url);   // V10.54：记录上次成功更新时间
         } catch (Throwable ignore) {}
     }
 

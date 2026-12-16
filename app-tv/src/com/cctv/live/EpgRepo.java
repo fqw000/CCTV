@@ -224,6 +224,7 @@ final class EpgRepo {
                         }
                     });
                 }
+                Sources.touchUpdate("ep", src.url);   // V10.54：记录上次成功更新时间
                 return new Object[]{Boolean.TRUE, keys.size() + " 路"};
             } else {
                 final List<String> keys = new ArrayList<String>();
@@ -244,6 +245,7 @@ final class EpgRepo {
                         }
                     });
                 }
+                Sources.touchUpdate("ep", src.url);   // V10.54：记录上次成功更新时间
                 return new Object[]{Boolean.TRUE, keys.size() + " 路"};
             }
         } catch (Throwable t) {

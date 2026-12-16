@@ -167,6 +167,16 @@ final class SettingsScreen extends Screen {
     private final Paint tRowF = Ui.text(12.5f, 0xFF0A0A0B, true);
     private final Paint tDesc = Ui.text(9f, Ui.TEXT3, false);
     private final Paint tDescF = Ui.text(9f, 0xFF5A5A5E, false);
+    /** V10.54：上次更新时间格式化（仅 UI 主线程使用）。 */
+    private final java.text.SimpleDateFormat luFmt =
+            new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault());
+
+    private String lastUpdateText(String kind, String url) {
+        long t = Sources.lastUpdate(kind, url);
+        if (t <= 0) return null;
+        try { return luFmt.format(new java.util.Date(t)); }
+        catch (Throwable ignore) { return null; }
+    }
     private final Paint tVal = Ui.text(11f, Ui.TEXT3, false);
     private final Paint tValF = Ui.text(11f, 0xFF3A3A3E, false);
     private final Paint tBody = Ui.text(11f, Ui.TEXT2, false);
@@ -576,7 +586,17 @@ final class SettingsScreen extends Screen {
                     Ui.dpf(15), f ? 0xFF0A0A0B : Ui.TEXT2, 1.7f);
             float tx = x0 + Ui.dpf(44);
             c.drawText(sourceName(epg, i), tx, cy - Ui.dpf(2), tp);
-            c.drawText(Ui.cut(sourceUrl(epg, i), dp, w - Ui.dpf(200)), tx, cy + Ui.dpf(11), dp);
+            String su = sourceUrl(epg, i);
+            c.drawText(Ui.cut(su, dp, w - Ui.dpf(200)), tx, cy + Ui.dpf(11), dp);
+
+            // V10.54：外部源在 URL 行右侧显示「上次更新 MM-dd HH:mm」，内置源不显示
+            String up = lastUpdateText(epg ? "ep" : "pl", su);
+            if (up != null) {
+                String label = "更新 " + up;
+                float uw = dp.measureText(label);
+                float ux = x0 + w - Ui.dpf(38) - uw;
+                if (ux > tx + Ui.dpf(60)) c.drawText(label, ux, cy + Ui.dpf(11), dp);
+            }
 
             // 右侧单选生效态：生效=橙色实心圆点，其它=空心
             float rr = x0 + w - Ui.dpf(24);

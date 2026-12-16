@@ -60,6 +60,32 @@ final class Sources {
         sp = c.getSharedPreferences("cctv_sources", Context.MODE_PRIVATE);
     }
 
+    /* ==================== V10.54：外部源上次更新时间 ==================== */
+    private static final String KEY_LU = "last_update_map";
+
+    private static String luKey(String kind, String url) {
+        return kind + "_" + Integer.toHexString(url == null ? 0 : Math.abs(url.hashCode()));
+    }
+
+    /** V10.54：记录某外部源上次成功更新的时间（毫秒）；内置 builtin:// 不记。 */
+    static void touchUpdate(String kind, String url) {
+        if (isBuiltinUrl(url)) return;
+        try {
+            JSONObject m = new JSONObject(sp.getString(KEY_LU, "{}"));
+            m.put(luKey(kind, url), System.currentTimeMillis());
+            sp.edit().putString(KEY_LU, m.toString()).apply();
+        } catch (Throwable ignore) {}
+    }
+
+    /** V10.54：取外部源上次更新时间（毫秒），0=从未更新/内置源。 */
+    static long lastUpdate(String kind, String url) {
+        if (isBuiltinUrl(url)) return 0L;
+        try {
+            JSONObject m = new JSONObject(sp.getString(KEY_LU, "{}"));
+            return m.optLong(luKey(kind, url), 0L);
+        } catch (Throwable ignore) { return 0L; }
+    }
+
     /* ==================== EPG 来源 ==================== */
 
     static List<EpgSource> epgSources() {
