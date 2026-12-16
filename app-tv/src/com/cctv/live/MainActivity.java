@@ -21,6 +21,7 @@ import android.widget.Toast;
 import android.widget.VideoView;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -1605,6 +1606,8 @@ public class MainActivity extends Activity {
     void bootstrapResources() {
         // V10.58/T4：EPG 自动更新独立调度，与播放列表加载并行、不阻塞起播
         scheduleEpgAutoUpdate(3500L);
+        // V10.59：持续打开满 1 小时分批静默更新所有第三方资源 + 测速
+        scheduleHourlySilent();
         Sources.Playlist p = Sources.currentPlaylist();
         final String wantedKey = currentKey();
         if (PlaylistRepo.hasUsableCache(p)) {
@@ -1641,6 +1644,62 @@ public class MainActivity extends Activity {
 
     void cancelSilentUpdate() { ui.removeCallbacks(silentUpdateTask); }
 
+    /* ===== V10.59：应用持续打开 1 小时后，分批静默更新所有第三方资源 + 测速 ===== */
+    private final Runnable hourlySilentTask = new Runnable() {
+        public void run() { batchedSilentRefresh(); }
+    };
+
+    /** 启动满 1 小时触发一次；全局开关关闭则不排定。 */
+    void scheduleHourlySilent() {
+        ui.removeCallbacks(hourlySilentTask);
+        if (!Prefs.autoUpdate() && !Prefs.epgAutoUpdate()) return;
+        ui.postDelayed(hourlySilentTask, 60L * 60L * 1000L);
+    }
+
+    void cancelHourlySilent() { ui.removeCallbacks(hourlySilentTask); }
+
+    /**
+     * V10.59：分批陆续更新（避免集中）——每隔 8 秒更新一个第三方播放列表，
+     * 全部列表更新完后再触发一次当前生效列表测速。EPG 仍走按源开关的自动更新。
+     */
+    private void batchedSilentRefresh() {
+        final List<Sources.Playlist> all = Sources.playlists();
+        final List<Integer> targets = new ArrayList<Integer>();
+        for (int i = 0; i < all.size(); i++) {
+            Sources.Playlist p = all.get(i);
+            if (PlaylistRepo.isBuiltin(p) || !p.autoUpdate) continue;
+            targets.add(Integer.valueOf(i));
+        }
+        Diag.log("定时静默更新：待更新 " + targets.size() + " 个播放列表（分批）");
+        if (Prefs.epgAutoUpdate()) EpgRepo.autoRefreshAll();
+        final int[] cursor = {0};
+        Runnable step = new Runnable() {
+            public void run() {
+                if (cursor[0] >= targets.size()) {
+                    // 全部更新完：对当前生效列表静默测速（开关开启时）
+                    if (Prefs.speedCheck()) startSpeedCheckCurrent(true);
+                    Diag.log("定时静默更新完成");
+                    return;
+                }
+                final int idx = targets.get(cursor[0]).intValue();
+                cursor[0]++;
+                PlaylistRepo.refreshOne(idx, new PlaylistRepo.Cb() {
+                    public void onDone(boolean custom, int count, String error) {
+                        Diag.log("定时更新列表[" + idx + "] "
+                                + (error == null ? "成功 " + count + " 路" : "失败：" + error));
+                        if (error == null && idx == Sources.plSel()) {
+                            // 当前生效列表：重建频道表，不重连避免打断播放
+                            reloadChannelsFromCache();
+                        }
+                        if (settings != null) settings.invalidate();
+                    }
+                });
+                ui.postDelayed(this, 8000L);   // 分批间隔，避免集中请求
+            }
+        };
+        ui.post(step);
+    }
+
     /**
      * 后台静默更新当前生效播放列表：校验后覆盖、失败保留；不打断播放、不重连。
      * pop 走"过程 → 结果"两段，结果与播放列表更新用不同文案避免混淆。
@@ -1648,6 +1707,7 @@ public class MainActivity extends Activity {
     void silentUpdateResources() {
         Sources.Playlist p = Sources.currentPlaylist();
         if (PlaylistRepo.isBuiltin(p)) return;   // 内置官方无需更新
+        if (!p.autoUpdate) return;               // V10.59：该列表关闭了自动更新则跳过
         final String wantedKey = currentKey();
         if (msg != null) msg.showProgress("正在后台更新播放列表…");
         PlaylistRepo.refreshCurrent(new PlaylistRepo.Cb() {
@@ -1853,6 +1913,42 @@ public class MainActivity extends Activity {
                 if (Prefs.speedCheck()) ui.postDelayed(new Runnable() {
                     public void run() { startSpeedCheckCurrent(true); }
                 }, 2000L);
+            }
+        });
+    }
+
+    /** V10.59：单个列表设置页「重新拉取播放列表」——刷新指定列表缓存；若它是当前生效列表则重建频道表并重连。 */
+    void updatePlaylistAt(final int index) {
+        final List<Sources.Playlist> all = Sources.playlists();
+        if (index < 0 || index >= all.size()) return;
+        final boolean isCurrent = index == Sources.plSel();
+        final Sources.Playlist target = all.get(index);
+        if (msg != null) msg.showProgress("正在重新拉取「" + target.name + "」…");
+        PlaylistRepo.refreshOne(index, new PlaylistRepo.Cb() {
+            public void onDone(boolean custom, int count, String error) {
+                if (error != null) {
+                    toast("重新拉取失败：" + error + "，已保留原数据");
+                    return;
+                }
+                if (isCurrent) {
+                    final String wantedKey = currentKey();
+                    int idx = Channels.indexOf(wantedKey);
+                    boolean present = idx >= 0 && idx < Channels.ALL.size()
+                            && Channels.ALL.get(idx).key.equals(wantedKey);
+                    playing = present ? idx : 0;
+                    Prefs.lastKey(Channels.ALL.get(playing).key);
+                    streamKey = Channels.ALL.get(playing).key;
+                    if (chScreen != null) chScreen.onEnterScreen();
+                    if (guide != null) guide.onEnterScreen();
+                    if (home != null) home.invalidate();
+                    playErr = 0; Diag.reset(); reconnect();
+                    toast("「" + target.name + "」已更新 · " + count + " 路");
+                } else {
+                    toast("「" + target.name + "」已更新缓存 · " + count + " 路");
+                }
+                if (settings != null) settings.invalidate();
+                String bound = PlaylistRepo.takeBoundEpg();
+                if (bound.length() > 0) refreshEpg();
             }
         });
     }

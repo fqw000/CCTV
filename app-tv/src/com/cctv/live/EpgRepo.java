@@ -74,14 +74,31 @@ final class EpgRepo {
         return day;
     }
 
-    /** 已缓存则直接返回，否则返回 null 并触发后台加载。 */
+    /**
+     * V10.59：节目单缓存有效期——缓存到"节目清单最后一条结束时间"前。
+     * 超过有效期（最后节目已结束）视为过期，触发重新拉取，避免显示昨日残留。
+     */
+    private static boolean withinValidity(List<Program> list) {
+        if (list == null || list.isEmpty()) return false;
+        long maxEnd = 0;
+        for (int i = 0; i < list.size(); i++) {
+            long e = list.get(i).end;
+            if (e > maxEnd) maxEnd = e;
+        }
+        if (maxEnd <= 0) return true;   // 无有效结束时间，沿用原逻辑
+        long now = System.currentTimeMillis() / 1000L;
+        // 留 5 分钟余量：节目单最后节目结束前 5 分钟即视为临期，提前刷新
+        return now < maxEnd - 300L;
+    }
+
+    /** 已缓存且仍在节目单有效期内则直接返回，否则返回 null 并触发后台加载。 */
     static List<Program> get(final String ch, final Cb cb) {
         String d = dayKey();
         List<Program> list = CACHE.get(ch);
-        if (list != null) return list;
+        if (list != null && withinValidity(list)) return list;
 
         list = fromPrefs(ch, d, sourceTag());
-        if (list != null) {
+        if (list != null && withinValidity(list)) {
             CACHE.put(ch, list);
             return list;
         }

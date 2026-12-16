@@ -81,6 +81,10 @@ final class StreamCheck {
 
     static void init(android.content.Context c) {
         Preferences.init(c);
+        // V10.59：分级缓存——启动时把本地持久化的测速结果加载进内存层，
+        // 二次测速前（含隐藏失效频道、频道卡延迟回显）都直接命中内存，不再读文件。
+        RESULTS.clear();
+        RESULTS.putAll(mapOf(K_RESULTS));
     }
 
     /** 轻量偏好封装，避免与 Prefs 的默认 SharedPreferences 混放测速大批数据。 */

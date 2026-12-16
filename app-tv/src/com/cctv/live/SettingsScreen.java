@@ -22,8 +22,8 @@ final class SettingsScreen extends Screen {
     private static final int M_MAIN = 0, M_EPG = 1, M_PL = 2, M_PL_EDIT = 3,
             M_UA = 4, M_KEYS = 5, M_ADV = 6, M_SRC_DETAIL = 7, M_CAT = 8, M_FILE = 9,
             M_SPEED = 10,  // V10.50：频道测速页
-            M_ABOUT = 11,  // V10.58/T3：关于（作者 / 项目信息）
             M_SPEED_PICK = 12;  // V10.58/T6：测速页播放列表选择（展示所有列表）
+    // V10.59：原 M_ABOUT=11 独立关于页已取消，关于文本内嵌到帮助与关于分组。
     private int mode = M_MAIN;
 
     private static final class Item {
@@ -46,8 +46,8 @@ final class SettingsScreen extends Screen {
             A_VERSION = 19, A_CAT = 20, A_PL_REFRESH = 21,
             A_SPEED = 22, A_HIDE_DEAD = 23, A_SPEED_ENABLE = 24,   // V10.50：频道测速 / 隐藏失效频道
             A_AUTO_UPDATE = 25,  // V10.52：启动后自动静默更新
-            A_ABOUT = 26,        // V10.58/T3：作者 / 项目信息
             A_EPG_AUTO = 27;     // V10.58/T4：全局 EPG 自动更新开关
+    // V10.59：原 A_ABOUT=26 已取消。
 
     private final List<Item> items = new ArrayList<Item>();
     private final List<Integer> focusables = new ArrayList<Integer>();
@@ -241,7 +241,7 @@ final class SettingsScreen extends Screen {
                 .icon = Icons.LIST;
         row("更新当前播放列表", "重新下载并校验当前播放列表后覆盖", ACTION, A_PL_REFRESH)
                 .icon = Icons.REFRESH;
-        row("自动更新资源", "启动后后台静默更新当前播放列表", TOGGLE, A_AUTO_UPDATE)
+        row("自动更新", "启动后后台静默更新已开启自动更新的播放列表", TOGGLE, A_AUTO_UPDATE)
                 .icon = Icons.REFRESH;
         row("全局 User Agent", "播放列表未定义时使用", VALUE, A_UA).icon = Icons.USER;
         row("频道测速", "检测第三方线路可用性 · 显示结果 / 隐藏失效", VALUE, A_SPEED)
@@ -269,7 +269,6 @@ final class SettingsScreen extends Screen {
 
         head("帮助与关于", Icons.HELP);
         row("按键功能说明", "遥控器 / 触摸操作一览", ACTION, A_KEYS).icon = Icons.HELP;
-        row("关于项目", "作者 / 项目信息", VALUE, A_ABOUT).icon = Icons.TAG;
         row("版本信息", "CCTV Live 版本号与构建信息", VALUE, A_VERSION).icon = Icons.TAG;
 
         // V10.44：只有真正会进入下一级页面的项才显示右侧 >
@@ -278,7 +277,7 @@ final class SettingsScreen extends Screen {
             if (it.kind != VALUE) continue;
             it.chevron = it.action == A_EPG_MANAGE || it.action == A_PL_MANAGE
                     || it.action == A_UA || it.action == A_ADV || it.action == A_CAT
-                    || it.action == A_SPEED || it.action == A_ABOUT;   // V10.58：频道测速/关于右侧统一用 >
+                    || it.action == A_SPEED;   // V10.58：频道测速右侧统一用 >
         }
         // V10.48：约束焦点落在当前分组内，避免二级页返回后右栏无焦点高亮。
         if (mainGroup < 0) mainGroup = 0;
@@ -291,31 +290,6 @@ final class SettingsScreen extends Screen {
         try {
             return act.getPackageManager().getPackageInfo(act.getPackageName(), 0).versionName;
         } catch (Exception e) { return "unknown"; }
-    }
-
-    /** V10.58/T3：关于项目——作者 / 项目信息（UHF 设计语言：卡片 + 标题 + 灰色说明文字）。 */
-    private void drawAbout(Canvas c) {
-        float x0 = cx(), w = cw();
-        float y = titleBar(c, "关于项目", tH2);
-        String[] lines = {
-                "CCTV Live · Android TV 直播客户端",
-                "作者：wangqifei",
-                "项目：fqw000/CCTV（GitHub）",
-                "站点：wangqifei.eu.org",
-                "版本：V" + appVersion(),
-                "",
-                "本应用仅供学习与交流使用，请勿用于商业用途。",
-                "直播源与节目数据来自网络，版权归原作者所有。"
-        };
-        c.drawText("项目信息", x0 + Ui.dpf(2), y + Ui.dpf(12), tSec);
-        float cardTop = y + Ui.dpf(18);
-        float lineH = Ui.dpf(26);
-        float cardH = Ui.dpf(14) + lineH * lines.length;
-        Ui.rr(c, x0, cardTop, x0 + w, cardTop + cardH, Ui.dpf(10), pCard);
-        for (int i = 0; i < lines.length; i++) {
-            Ui.textLeft(c, lines[i], x0 + Ui.dpf(16),
-                    cardTop + Ui.dpf(14) + lineH * i + lineH / 2f, tBody);
-        }
     }
 
     private void head(String title, int icon) {
@@ -450,7 +424,6 @@ final class SettingsScreen extends Screen {
         if (mode == M_FILE) { drawFilePicker(c); return; }
         if (mode == M_SPEED) { drawSpeed(c); return; }
         if (mode == M_SPEED_PICK) { drawSpeedPick(c); return; }
-        if (mode == M_ABOUT) { drawAbout(c); return; }
 
         // 主页标题栏（二级页已在各自 draw 内绘制）
         float contentTop = titleBar(c, "设置", tH1);
@@ -570,6 +543,29 @@ final class SettingsScreen extends Screen {
                             f ? 0xFF3A3A3E : 0xFF6E6E73, 1.4f);
             }
             // ACTION 项没有二级菜单，不画 >
+        }
+
+        // V10.59/T2：关于项目文本直接显示在「帮助与关于」分组的版本信息下方，
+        // 不再用独立二级页。
+        if ("帮助与关于".equals(curTitle)) drawAboutInline(c, menuX, ry + groupItems.size() * rh, menuW);
+    }
+
+    /** V10.59/T2：关于项目文本内嵌到帮助与关于分组底部（卡片 + 灰色说明文字）。 */
+    private void drawAboutInline(Canvas c, float x, float top, float w) {
+        String[] lines = {
+                "CCTV Live · Android TV 直播客户端",
+                "作者：wangqifei · 项目：fqw000/CCTV（GitHub）",
+                "站点：wangqifei.eu.org · 版本：V" + appVersion(),
+                "仅供学习交流，请勿用于商业用途。",
+                "直播源与节目数据来自网络，版权归原作者所有。"
+        };
+        float pad = Ui.dpf(10), lh = Ui.dpf(17);
+        float cardTop = top + Ui.dpf(8);
+        float cardH = pad * 2 + lh * lines.length;
+        Ui.rr(c, x, cardTop, x + w, cardTop + cardH, Ui.dpf(10), pCard);
+        for (int i = 0; i < lines.length; i++) {
+            Ui.textLeft(c, lines[i], x + pad,
+                    cardTop + pad + lh * i + lh * 0.78f, tDesc);
         }
     }
 
@@ -707,7 +703,8 @@ final class SettingsScreen extends Screen {
         String name = sourceName(detailEpg, detailIndex);
         float y = titleBar(c, name, tH2);
 
-        // V10.31：官方源不展示“删除”操作，避免误导用户。V10.57：EPG 源详情页多一项「自动更新」开关。
+        // V10.31：官方源不展示“删除”操作，避免误导用户。
+        // V10.57：EPG 详情页「自动更新」；V10.59：播放列表详情页同样加「自动更新」+「重新拉取播放列表」。
         int n = detailActionCount();
         int[] icons = new int[n];
         String[] labels = new String[n];
@@ -717,15 +714,15 @@ final class SettingsScreen extends Screen {
         labels[1] = "编辑详细信息";
         icons[2] = detailEpg ? Icons.REFRESH : Icons.EPG;
         labels[2] = detailEpg ? "重新拉取节目单" : "管理 EPG";
-        int autoIdx = -1;   // V10.57：EPG 详情页「自动更新」开关所在行
-        int delIdx = -1;
+        int autoIdx = 3;   // EPG / 播放列表详情页「自动更新」开关所在行（统一第 4 行）
+        int delIdx = -1, refetchIdx = -1;
+        icons[3] = Icons.CLOCK;
+        labels[3] = "自动更新";
         if (detailEpg) {
-            autoIdx = 3;
-            icons[3] = Icons.CLOCK;
-            labels[3] = "自动更新";
             if (n > 4) { delIdx = 4; icons[4] = Icons.TRASH; labels[4] = "删除"; }
-        } else if (n > 3) {
-            delIdx = 3; icons[3] = Icons.TRASH; labels[3] = "删除";
+        } else {
+            if (n > 4) { refetchIdx = 4; icons[4] = Icons.REFRESH; labels[4] = "重新拉取播放列表"; }
+            if (n > 5) { delIdx = 5; icons[5] = Icons.TRASH; labels[5] = "删除"; }
         }
 
         c.drawText("设置", x0 + Ui.dpf(2), y + Ui.dpf(12), tSec);
@@ -748,11 +745,16 @@ final class SettingsScreen extends Screen {
                 Icons.draw(c, Icons.CHEVRON, x0 + w - Ui.dpf(18), ry + rowH / 2f, Ui.dpf(9),
                         f ? 0xFF3A3A3E : 0xFF6E6E73, 1.4f);
             }
-            // V10.57：EPG 详情页「自动更新」行右侧画开关（与主设置页 toggle 同款）
+            // V10.57/59：详情页「自动更新」行右侧画开关（EPG 与播放列表共用）
             if (i == autoIdx) {
-                boolean on = detailEpg && detailIndex >= 0
-                        && detailIndex < Sources.epgSources().size()
-                        && Sources.epgSources().get(detailIndex).autoUpdate;
+                boolean on = false;
+                if (detailEpg) {
+                    on = detailIndex >= 0 && detailIndex < Sources.epgSources().size()
+                            && Sources.epgSources().get(detailIndex).autoUpdate;
+                } else {
+                    List<Sources.Playlist> pls = Sources.playlists();
+                    on = detailIndex >= 0 && detailIndex < pls.size() && pls.get(detailIndex).autoUpdate;
+                }
                 float tw = Ui.dpf(30), th = Ui.dpf(17);
                 float ty = ry + (rowH - th) / 2f;
                 float valueRight = x0 + w - Ui.dpf(12);
@@ -788,11 +790,16 @@ final class SettingsScreen extends Screen {
                 || (u != null && u.indexOf("api.cntv.cn") >= 0);
     }
 
-    /** V10.31：详情页操作数量；锁定源不提供“删除”。V10.57：EPG 源详情页多一项「自动更新」开关。 */
+    /** V10.31：详情页操作数量；锁定源不提供“删除”。V10.59：播放列表详情页多「自动更新」+「重新拉取」。 */
     private int detailActionCount() {
         if (detailEpg) return lockedSource(true, detailIndex) ? 4 : 5;
-        return lockedSource(false, detailIndex) ? 3 : 4;
+        // 播放列表：生效/编辑/管理EPG/自动更新（非锁定再加重新拉取、删除）
+        return lockedSource(false, detailIndex) ? 4 : 6;
     }
+
+    /** V10.59：播放列表设置页行索引——0..4 字段，5 分组与频道管理（无滚动需求时共 6 行）。 */
+    private static final int PL_EDIT_FIELDS = 5, PL_ROW_CAT = 5, PL_EDIT_ROWS = 6;
+    private float plEditScroll = 0;   // V10.59：播放列表设置页滚动偏移
 
     private void drawPlEdit(Canvas c) {
         float H = getHeight();
@@ -802,11 +809,20 @@ final class SettingsScreen extends Screen {
         String[] labels = {"名称", "URL", "User-Agent", "Referer", "自定义 Header"};
         String[] vals = {p.name, p.url, p.ua, p.referer, p.headers};
 
-        c.drawText("详细信息", x0 + Ui.dpf(2), y0 + Ui.dpf(12), tSec);
-        float cardTop = y0 + Ui.dpf(18), rowH = Ui.dpf(48);
-        int detailRows = labels.length;
-        Ui.rr(c, x0, cardTop, x0 + w, cardTop + (detailRows + 1) * rowH, Ui.dpf(10), pCard);
-        for (int i = 0; i < detailRows; i++) {
+        float rowH = Ui.dpf(48);
+        float viewTop = y0, viewBot = panelBottom - Ui.dpf(12);
+        // V10.59：焦点行走入可视区
+        float cardTopBase = y0 + Ui.dpf(18);
+        float itemTop = cardTopBase + sel * rowH;
+        plEditScroll = scrollIntoView(plEditScroll, itemTop, rowH, viewTop, viewBot);
+        if (sel == 0) plEditScroll = 0;
+
+        c.save();
+        c.clipRect(x0 - Ui.dpf(2), viewTop, x0 + w + Ui.dpf(2), viewBot);
+        c.drawText("详细信息", x0 + Ui.dpf(2), y0 + Ui.dpf(12) - plEditScroll, tSec);
+        float cardTop = cardTopBase - plEditScroll;
+        Ui.rr(c, x0, cardTop, x0 + w, cardTop + PL_EDIT_ROWS * rowH, Ui.dpf(10), pCard);
+        for (int i = 0; i < PL_EDIT_FIELDS; i++) {
             float y = cardTop + i * rowH;
             boolean f = hasFocus() && sel == i;
             if (f) Ui.rr(c, x0, y, x0 + w, y + rowH, Ui.dpf(10), pRowF);
@@ -816,16 +832,38 @@ final class SettingsScreen extends Screen {
             c.drawText(labels[i], x0 + Ui.dpf(16), y + Ui.dpf(18), tp);
             c.drawText(Ui.cut(v, dp, w - Ui.dpf(160)), x0 + Ui.dpf(16), y + Ui.dpf(37), dp);
         }
+
         // V10.58/T7：分组与频道管理（作用于正在编辑的列表）
-        float cy = cardTop + detailRows * rowH;
-        boolean catF = hasFocus() && sel == detailRows;
-        if (catF) Ui.rr(c, x0, cy, x0 + w, cy + rowH, Ui.dpf(10), pRowF);
-        c.drawRect(x0 + Ui.dpf(12), cy, x0 + w - Ui.dpf(12), cy + Ui.dpf(0.6f), pSep);
-        Paint ctp = catF ? tRowF : tRow;
-        Ui.textLeft(c, "分组与频道管理", x0 + Ui.dpf(16), cy + rowH / 2f, ctp);
-        Icons.draw(c, Icons.SLIDERS, x0 + w - Ui.dpf(22), cy + rowH / 2f, Ui.dpf(13),
-                catF ? 0xFF0A0A0B : Ui.TEXT2, 1.7f);
-        // V10.55：Header 格式提示已移到「自定义 Header」编辑弹窗的输入框上方，详情页不再重复显示
+        drawPlEditActionRow(c, x0, w, cardTop + PL_ROW_CAT * rowH, rowH,
+                "分组与频道管理", PL_ROW_CAT, Icons.SLIDERS, -1);
+        c.restore();
+        // V10.59：可滚方向橙色小箭头
+        float cardBot = cardTop + PL_EDIT_ROWS * rowH;
+        float maxScroll = Math.max(0f, (cardBot + Ui.dpf(4)) - viewBot);
+        drawScrollArrows(c, x0 + w, viewTop, viewBot, plEditScroll, maxScroll + plEditScroll);
+    }
+
+    /** toggleState: 1=开 0=关 -1=非开关行（画 chevron）。 */
+    private void drawPlEditActionRow(Canvas c, float x0, float w, float y, float rowH,
+                                     String label, int row, int icon, int toggleState) {
+        boolean f = hasFocus() && sel == row;
+        if (f) Ui.rr(c, x0, y, x0 + w, y + rowH, Ui.dpf(10), pRowF);
+        c.drawRect(x0 + Ui.dpf(12), y, x0 + w - Ui.dpf(12), y + Ui.dpf(0.6f), pSep);
+        Paint tp = f ? tRowF : tRow;
+        Ui.textLeft(c, label, x0 + Ui.dpf(16), y + rowH / 2f, tp);
+        if (toggleState >= 0) {
+            boolean on = toggleState == 1;
+            float tw = Ui.dpf(30), th = Ui.dpf(17);
+            float ty = y + (rowH - th) / 2f;
+            float valueRight = x0 + w - Ui.dpf(12);
+            Ui.rr(c, valueRight - tw, ty, valueRight, ty + th, th / 2f, on ? pTrackOn : pTrack);
+            float kr = th / 2f - Ui.dpf(1.5f);
+            float kx = on ? valueRight - th / 2f : valueRight - tw + th / 2f;
+            c.drawCircle(kx, ty + th / 2f, kr, pKnob);
+        } else {
+            Icons.draw(c, Icons.CHEVRON, x0 + w - Ui.dpf(18), y + rowH / 2f, Ui.dpf(9),
+                    f ? 0xFF3A3A3E : 0xFF6E6E73, 1.4f);
+        }
     }
 
     /** V10.58/T7：对「正在编辑的列表」做分组与频道管理——临时把该列表切为生效，进入管理页，返回后恢复原生效列表。 */
@@ -848,7 +886,7 @@ final class SettingsScreen extends Screen {
                 act.applyPlaylistChange();
             }
             catManageRestorePl = -1;
-            sel = 5;
+            sel = PL_ROW_CAT;
             mode = M_PL_EDIT;
         } else {
             mode = M_MAIN;
@@ -1603,7 +1641,11 @@ final class SettingsScreen extends Screen {
     public boolean handleKey(int keyCode, KeyEvent e) {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             switch (mode) {
-                case M_MAIN: act.goHome(); break;
+                // V10.59：焦点在右栏子菜单时先退回左栏父级分组；再按一次才回首屏。
+                case M_MAIN:
+                    if (!mainLeft) { mainLeft = true; scroll = 0; invalidate(); }
+                    else act.goHome();
+                    break;
                 case M_PL_EDIT: mode = M_PL; sel = editingIndex; break;
                 // V10.29：详情页原路返回管理列表，并定位回该源
                 case M_SRC_DETAIL:
@@ -1625,8 +1667,6 @@ final class SettingsScreen extends Screen {
                     mode = M_SPEED; break;   // V10.58/T6：列表选择返回测速页
                 case M_SPEED:
                     stopSpeedTick(); mode = M_MAIN; build(); break;   // 测速任务后台继续
-                case M_ABOUT:
-                    mode = M_MAIN; build(); break;   // V10.58/T3：关于页返回主列表
                 default: mode = M_MAIN; build(); break;
             }
             invalidate(); return true;
@@ -1739,8 +1779,6 @@ final class SettingsScreen extends Screen {
             }
             invalidate(); return true;
         }
-        if (mode == M_ABOUT) return true;   // V10.58：关于页为静态文本，方向键不移动焦点
-
         if (mode == M_KEYS || mode == M_ADV) {
             if (mode == M_KEYS) {
                 // V10.55：按整行滚动浏览（行顶吸附），保证滚到顶/底时文字完整不被裁
@@ -1763,10 +1801,11 @@ final class SettingsScreen extends Screen {
         }
         if (mode == M_PL_EDIT) {
             if (keyCode == KeyEvent.KEYCODE_DPAD_UP) sel = Math.max(0, sel - 1);
-            else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) sel = Math.min(5, sel + 1);   // V10.58/T7：+「分组与频道管理」
+            else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) sel = Math.min(PL_EDIT_ROWS - 1, sel + 1);
             else if (isConfirm(keyCode)) {
-                if (sel == 5) openCatManageForEditing();   // V10.58/T7：对正在编辑的列表做分组管理
-                else editPlField(sel);
+                if (sel == PL_ROW_CAT) {
+                    openCatManageForEditing();   // V10.58/T7：对正在编辑的列表做分组管理
+                } else editPlField(sel);
             }
             invalidate(); return true;
         }
@@ -1909,7 +1948,7 @@ final class SettingsScreen extends Screen {
                 if (epg) {
                     editEpg(i);
                 } else {
-                    editingIndex = i; sel = 0; mode = M_PL_EDIT;
+                    editingIndex = i; sel = 0; plEditScroll = 0; mode = M_PL_EDIT;
                 }
                 break;
             case 2:  // EPG=重新拉取 / 播放列表=管理 EPG
@@ -1921,7 +1960,7 @@ final class SettingsScreen extends Screen {
                     mode = M_EPG; sel = Sources.epgSel();
                 }
                 break;
-            case 3:  // V10.57：EPG=按源自动更新开关 / 播放列表=删除
+            case 3:  // V10.57/59：详情页「自动更新」开关（EPG 与播放列表统一）
                 if (epg) {
                     List<Sources.EpgSource> l = Sources.epgSources();
                     if (i >= 0 && i < l.size()) {
@@ -1930,16 +1969,31 @@ final class SettingsScreen extends Screen {
                         Sources.saveEpgSources(l);
                         toast(s.autoUpdate ? "已开启该源的自动更新" : "已关闭该源的自动更新");
                     }
-                } else if (!lockedSource(epg, i)) {
-                    deleteSource(epg, i);
-                    mode = M_PL;
-                    sel = Math.max(0, Math.min(detailIndex, sourceCount(epg)));
+                } else {
+                    List<Sources.Playlist> l = Sources.playlists();
+                    if (i >= 0 && i < l.size()) {
+                        Sources.Playlist pl = l.get(i);
+                        pl.autoUpdate = !pl.autoUpdate;
+                        Sources.savePlaylists(l);
+                        toast(pl.autoUpdate ? "已开启该列表的自动更新" : "已关闭该列表的自动更新");
+                    }
                 }
                 break;
-            case 4:  // V10.57：EPG 删除（官方源已在入口隐藏，这里再做一次守卫）
-                if (epg && !lockedSource(epg, i)) {
+            case 4:  // V10.59：播放列表=重新拉取 / V10.57：EPG 删除
+                if (epg) {
+                    if (!lockedSource(epg, i)) {
+                        deleteSource(epg, i);
+                        mode = M_EPG;
+                        sel = Math.max(0, Math.min(detailIndex, sourceCount(epg)));
+                    }
+                } else {
+                    act.updatePlaylistAt(i);   // 立即重新拉取该列表（校验后覆盖缓存）
+                }
+                break;
+            case 5:  // V10.59：播放列表删除（非锁定源）
+                if (!epg && !lockedSource(epg, i)) {
                     deleteSource(epg, i);
-                    mode = M_EPG;
+                    mode = M_PL;
                     sel = Math.max(0, Math.min(detailIndex, sourceCount(epg)));
                 }
                 break;
@@ -2083,12 +2137,11 @@ final class SettingsScreen extends Screen {
                 break;
             case A_AUTO_UPDATE:
                 Prefs.autoUpdate(!Prefs.autoUpdate());
-                if (Prefs.autoUpdate()) act.scheduleSilentUpdate(2000L);
-                else act.cancelSilentUpdate();
-                toast(Prefs.autoUpdate() ? "自动更新已开启 · 启动后后台静默更新" : "自动更新已关闭");
+                if (Prefs.autoUpdate()) { act.scheduleSilentUpdate(2000L); act.scheduleHourlySilent(); }
+                else { act.cancelSilentUpdate(); act.cancelHourlySilent(); }
+                toast(Prefs.autoUpdate() ? "自动更新已开启 · 仅更新各列表允许的源" : "自动更新已关闭");
                 break;
             case A_VERSION: toast("CCTV Live V" + appVersion()); break;
-            case A_ABOUT: mode = M_ABOUT; break;
             case A_EPG_AUTO:
                 Prefs.epgAutoUpdate(!Prefs.epgAutoUpdate());
                 toast(Prefs.epgAutoUpdate() ? "EPG 自动更新已开启" : "EPG 自动更新已关闭");

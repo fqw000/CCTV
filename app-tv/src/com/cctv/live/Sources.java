@@ -52,8 +52,10 @@ final class Sources {
     static final class Playlist {
         String name, url, ua, referer, headers;
         boolean builtin;
+        boolean autoUpdate;   // V10.59：该列表是否参与自动更新（默认 true）
         Playlist(String n, String u, boolean b) {
             name = n; url = u; builtin = b; ua = ""; referer = ""; headers = "";
+            autoUpdate = true;
         }
     }
 
@@ -163,6 +165,8 @@ final class Sources {
                     Playlist p = new Playlist(o.optString("n", ""), o.optString("u", ""), o.optBoolean("b", false));
                     p.ua = o.optString("ua", ""); p.referer = o.optString("rf", "");
                     p.headers = o.optString("hd", "");
+                    // V10.59：缺省视为开启，兼容旧数据
+                    p.autoUpdate = o.optBoolean("au", true);
                     out.add(p);
                 }
             } catch (Throwable ignore) {}
@@ -193,6 +197,7 @@ final class Sources {
                 o.put("ua", p.ua == null ? "" : p.ua);
                 o.put("rf", p.referer == null ? "" : p.referer);
                 o.put("hd", p.headers == null ? "" : p.headers);
+                o.put("au", p.autoUpdate);   // V10.59：按列表自动更新开关
                 a.put(o);
             }
             sp.edit().putString(KEY_PL, a.toString()).apply();
