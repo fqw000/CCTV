@@ -103,6 +103,20 @@ final class Prefs {
     static boolean debug() { return sp.getBoolean("debug", true); }
     static void debug(boolean v) { sp.edit().putBoolean("debug", v).apply(); }
 
+    /* V10.50：频道测速 / 隐藏失效频道（默认均关闭） */
+    static boolean speedCheck() { return sp.getBoolean("speed_check", false); }
+    static void speedCheck(boolean v) { sp.edit().putBoolean("speed_check", v).apply(); }
+    static boolean hideDead() { return sp.getBoolean("hide_dead", false); }
+    static void hideDead(boolean v) { sp.edit().putBoolean("hide_dead", v).apply(); }
+
+    /* V10.52：启动后自动静默更新当前生效播放列表（默认开启） */
+    static boolean autoUpdate() { return sp.getBoolean("auto_update", true); }
+    static void autoUpdate(boolean v) { sp.edit().putBoolean("auto_update", v).apply(); }
+
+    /* V10.58/T4：启动后联网自动更新 EPG（默认开启），与按源 autoUpdate 叠加 */
+    static boolean epgAutoUpdate() { return sp.getBoolean("epg_auto_update", true); }
+    static void epgAutoUpdate(boolean v) { sp.edit().putBoolean("epg_auto_update", v).apply(); }
+
     /** 频道列表/播放器是否显示台标，默认开启。 */
     static boolean showLogo() { return sp.getBoolean("show_logo", true); }
     static void showLogo(boolean v) { sp.edit().putBoolean("show_logo", v).apply(); }

@@ -8,6 +8,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 数据源管理：EPG 来源、播放列表、全局 User-Agent。
@@ -36,19 +37,73 @@ final class Sources {
     static final class EpgSource {
         String name, url;
         boolean builtin;
-        EpgSource(String n, String u, boolean b) { name = n; url = u; builtin = b; }
+        int offsetMin;   // V10.53：EPG 时间偏移（分钟，±5 步进，默认 0）
+        boolean autoUpdate;  // V10.57：按源自动更新开关（默认 true）
+        EpgSource(String n, String u, boolean b) { this(n, u, b, 0); }
+        EpgSource(String n, String u, boolean b, int off) {
+            name = n; url = u; builtin = b; offsetMin = clampOffset(off); autoUpdate = true;
+        }
+        static int clampOffset(int m) {
+            if (m < -720) return -720;
+            if (m > 720) return 720;
+            return m;
+        }
     }
 
     static final class Playlist {
         String name, url, ua, referer, headers;
         boolean builtin;
+        boolean autoUpdate;   // V10.59：该列表是否参与自动更新（默认 true）
         Playlist(String n, String u, boolean b) {
             name = n; url = u; builtin = b; ua = ""; referer = ""; headers = "";
+            autoUpdate = true;
         }
     }
 
     static void init(Context c) {
         sp = c.getSharedPreferences("cctv_sources", Context.MODE_PRIVATE);
+    }
+
+    /* ==================== V10.54：外部源上次更新时间 ==================== */
+    private static final String KEY_LU = "last_update_map";
+
+    private static String luKey(String kind, String url) {
+        return kind + "_" + Integer.toHexString(url == null ? 0 : Math.abs(url.hashCode()));
+    }
+
+    /** V10.54：记录某外部源上次成功更新的时间（毫秒）；内置 builtin:// 不记。 */
+    static void touchUpdate(String kind, String url) {
+        if (isBuiltinUrl(url)) return;
+        try {
+            JSONObject m = new JSONObject(sp.getString(KEY_LU, "{}"));
+            m.put(luKey(kind, url), System.currentTimeMillis());
+            sp.edit().putString(KEY_LU, m.toString()).apply();
+        } catch (Throwable ignore) {}
+    }
+
+    /** V10.54：取外部源上次更新时间（毫秒），0=从未更新/内置源。 */
+    static long lastUpdate(String kind, String url) {
+        if (isBuiltinUrl(url)) return 0L;
+        try {
+            JSONObject m = new JSONObject(sp.getString(KEY_LU, "{}"));
+            return m.optLong(luKey(kind, url), 0L);
+        } catch (Throwable ignore) { return 0L; }
+    }
+
+    /** V10.60/B5：清除上次更新时间戳（清缓存时调用，避免详情页仍显示旧时间）。
+     *  kind="pl"/"ep"，或 null 表示全部。 */
+    static void clearUpdateTimes(String kind) {
+        try {
+            JSONObject m = new JSONObject(sp.getString(KEY_LU, "{}"));
+            java.util.Iterator<String> it = m.keys();
+            List<String> drop = new ArrayList<String>();
+            while (it.hasNext()) {
+                String k = it.next();
+                if (kind == null || k.startsWith(kind + "_")) drop.add(k);
+            }
+            for (int i = 0; i < drop.size(); i++) m.remove(drop.get(i));
+            sp.edit().putString(KEY_LU, m.toString()).apply();
+        } catch (Throwable ignore) {}
     }
 
     /* ==================== EPG 来源 ==================== */
@@ -61,7 +116,10 @@ final class Sources {
                 JSONArray a = new JSONArray(s);
                 for (int i = 0; i < a.length(); i++) {
                     JSONObject o = a.getJSONObject(i);
-                    out.add(new EpgSource(o.optString("n", ""), o.optString("u", ""), o.optBoolean("b", false)));
+                    EpgSource es = new EpgSource(o.optString("n", ""), o.optString("u", ""),
+                            o.optBoolean("b", false), o.optInt("of", 0));
+                    es.autoUpdate = o.optBoolean("au", true);  // V10.57：缺省视为开启，兼容旧数据
+                    out.add(es);
                 }
             } catch (Throwable ignore) {}
         }
@@ -88,6 +146,8 @@ final class Sources {
             for (EpgSource s : list) {
                 JSONObject o = new JSONObject();
                 o.put("n", s.name); o.put("u", s.url); o.put("b", s.builtin);
+                o.put("of", s.offsetMin);   // V10.53：持久化 EPG 偏移
+                o.put("au", s.autoUpdate);  // V10.57：持久化按源自动更新开关
                 a.put(o);
             }
             sp.edit().putString(KEY_EPG, a.toString()).apply();
@@ -109,6 +169,18 @@ final class Sources {
         return u.contains(".xml") || u.contains(".gz") || s.name.toLowerCase().contains("xmltv");
     }
 
+    /**
+     * V10.60/B4：EPG 资源 URL 路径校验——必须是 xml 文件（含 .gz），与播放列表白名单同理。
+     * 只看路径部分（去掉 ? 参数），大小写不敏感；CNTV JSON API 不走此校验。
+     */
+    static boolean allowedEpgUrl(String url) {
+        if (url == null || url.length() == 0) return false;
+        String s = url.toLowerCase(Locale.US);
+        int q = s.indexOf('?');
+        String path = q >= 0 ? s.substring(0, q) : s;
+        return path.contains(".xml") || path.endsWith(".gz");
+    }
+
     /* ==================== 播放列表 ==================== */
 
     static List<Playlist> playlists() {
@@ -122,6 +194,8 @@ final class Sources {
                     Playlist p = new Playlist(o.optString("n", ""), o.optString("u", ""), o.optBoolean("b", false));
                     p.ua = o.optString("ua", ""); p.referer = o.optString("rf", "");
                     p.headers = o.optString("hd", "");
+                    // V10.59：缺省视为开启，兼容旧数据
+                    p.autoUpdate = o.optBoolean("au", true);
                     out.add(p);
                 }
             } catch (Throwable ignore) {}
@@ -152,6 +226,7 @@ final class Sources {
                 o.put("ua", p.ua == null ? "" : p.ua);
                 o.put("rf", p.referer == null ? "" : p.referer);
                 o.put("hd", p.headers == null ? "" : p.headers);
+                o.put("au", p.autoUpdate);   // V10.59：按列表自动更新开关
                 a.put(o);
             }
             sp.edit().putString(KEY_PL, a.toString()).apply();

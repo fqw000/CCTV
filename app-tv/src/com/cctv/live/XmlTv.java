@@ -170,16 +170,29 @@ final class XmlTv {
             }
         }
         // 第二级：包含（取最长命中的别名，最具体者优先）
+        // V10.46：加语言一致性约束。原双向包含中 key 包含 alias 的方向过宽——
+        // 一个长英文台名只要含有某个 4 字母别名子串就会误命中（历史脏缓存即由此产生）。
+        // 现在要求：① 中英文不交叉匹配；② key 包含 alias 时 alias 必须是独立词
+        // （前后为分隔符或边界，避免 "abcnews" 命中 "news"）；③ 仅保留 alias 包含 key 的方向用于
+        // "CCTV-1 综合高清" ↔ "cctv1" 这类后缀扩展。
         for (String n : names) {
             if (n == null || n.length() == 0) continue;
             String key = matchKey(n);
             if (key.length() < 3) continue;
+            boolean keyLatin = isLatin(key);
             String best = null;
             for (Map.Entry<String, String> e : d.aliases.entrySet()) {
                 String alias = e.getKey();
                 if (alias == null || alias.length() < 3) continue;
-                boolean hit = containsChannel(alias, key)
-                        || (alias.length() >= 4 && containsChannel(key, alias));
+                if (isLatin(alias) != keyLatin) continue;   // 中英文不交叉
+                boolean hit;
+                if (containsChannel(alias, key)) {
+                    // alias 包含 key：允许（"cctv1综合" ⊃ "cctv1"）
+                    hit = true;
+                } else {
+                    // key 包含 alias：仅当 alias 在 key 中是独立片段（避免 news ⊂ oneamericannews）
+                    hit = alias.length() >= 4 && containsWhole(key, alias);
+                }
                 if (!hit) continue;
                 if (best == null || alias.length() > best.length()) best = alias;
             }
@@ -190,6 +203,31 @@ final class XmlTv {
             if (l != null && !l.isEmpty()) return l;
         }
         return null;
+    }
+
+    /** V10.46：是否纯拉丁字母/数字（判断中英文，避免跨语言误匹配）。 */
+    private static boolean isLatin(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            // norm 后只剩 letter/digit；非 ASCII letter 视为中文/其他文字
+            if (c > 127) return false;
+        }
+        return true;
+    }
+
+    /** V10.46：part 是否是 text 中「独立片段」——前面须是分隔符/数字边界或串首，
+     *  后面须是串尾或数字边界。避免 "news" 在 "oneamericannews" 中间命中。 */
+    private static boolean containsWhole(String text, String part) {
+        if (part.length() == 0 || text.length() < part.length()) return false;
+        int i = text.indexOf(part);
+        while (i >= 0) {
+            int end = i + part.length();
+            boolean leftOk = i == 0 || Character.isDigit(text.charAt(i - 1));
+            boolean rightOk = end == text.length() || Character.isDigit(text.charAt(end));
+            if (leftOk && rightOk) return true;
+            i = text.indexOf(part, end);
+        }
+        return false;
     }
 
     /** 包含匹配时排除数字续接：cctv1 不得命中 cctv10 / cctv100。

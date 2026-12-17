@@ -827,4 +827,131 @@ final class Http {
         }
         return bos.toByteArray();
     }
+
+    /* ==================== V10.50：频道测速轻量探测 ==================== */
+
+    /** 探测分类：OK=可播 / GEO=地域限制(403) / TIMEOUT=超时 / DNS=解析失败 / CONNECT=连接失败。 */
+    static final class Probe {
+        static final int OK = 0, GEO = 1, TIMEOUT = 2, DNS = 3, CONNECT = 4;
+        final int code;        // HTTP 状态码（0=网络层失败）
+        final int kind;
+        final long latencyMs;  // 从发起到拿到状态行的耗时
+        final String detail;
+        final String head;     // 2xx 时前若干字节预览，用于识别"软 404"HTML 错误页
+        Probe(int code, int kind, long latencyMs, String detail, String head) {
+            this.code = code; this.kind = kind; this.latencyMs = latencyMs;
+            this.detail = detail; this.head = head == null ? "" : head;
+        }
+        boolean alive() { return code >= 200 && code < 300; }
+    }
+
+    private static long probeCost(long t0) { return System.currentTimeMillis() - t0; }
+
+    /**
+     * 频道测速专用轻量探测：复用 candidates() 的 HTTPDNS/IPv4 池与 TLS，
+     * 但只发一个 GET、只读状态行与 2xx 的前 256 字节，拿到结果立刻断开，
+     * 不下载整个 TS/m3u8 流 —— 单频道毫秒级，可高并发跑完整列表。
+     * 判定模型来自 IPTVChecker 的 alive / geoblocked / dead 分类（轻便版）。
+     */
+    static Probe probe(String urlStr, Map<String, String> headers, int timeoutMs) {
+        final long t0 = System.currentTimeMillis();
+        String url = urlStr;
+        try {
+            for (int hop = 0; hop <= 3; hop++) {
+                URL u = new URL(url);
+                boolean tls = "https".equalsIgnoreCase(u.getProtocol());
+                String host = u.getHost();
+                int port = u.getPort() > 0 ? u.getPort() : (tls ? 443 : 80);
+                String path = u.getFile();
+                if (path == null || path.length() == 0) path = "/";
+                if (path.charAt(0) == '?') path = "/" + path;
+
+                List<String> ips = candidates(host);
+                if (ips.isEmpty())
+                    return new Probe(0, Probe.DNS, probeCost(t0), "DNS 解析超时: " + host, "");
+
+                String reqText = buildRequest(host, path, headers);
+                Exception lastErr = null;
+                int tried = 0;
+                boolean redirected = false;
+                for (String ip : ips) {
+                    if (tried >= 1) break;   // 测速求快：一个 IP 不通就跳下一线路
+                    if (ip.indexOf(':') >= 0) continue;   // 测速只走 IPv4，最快
+                    tried++;
+                    Socket sock = new Socket();
+                    try {
+                        sock.setTcpNoDelay(true);
+                        sock.connect(new InetSocketAddress(ip, port), Math.min(timeoutMs, 1500));
+                        sock.setSoTimeout(timeoutMs);
+                        if (tls) {
+                            SSLSocketFactory f = Cctv.sslFactory();
+                            SSLSocket ssl = (SSLSocket) f.createSocket(sock, host, port, true);
+                            Cctv.tuneSslSocket(ssl);
+                            ssl.setSoTimeout(timeoutMs);
+                            ssl.startHandshake();
+                            sock = ssl;
+                        }
+                        OutputStream out = sock.getOutputStream();
+                        out.write(reqText.getBytes("ISO-8859-1"));
+                        out.flush();
+
+                        InputStream in = new BufferedInputStream(sock.getInputStream(), 4096);
+                        String status = readLine(in);
+                        if (status == null) throw new IOException("空响应");
+                        int code = statusCode(status);
+
+                        Map<String, String> rh = new HashMap<String, String>();
+                        String line;
+                        while ((line = readLine(in)) != null && line.length() > 0) {
+                            int i = line.indexOf(':');
+                            if (i > 0) rh.put(line.substring(0, i).trim().toLowerCase(Locale.US),
+                                    line.substring(i + 1).trim());
+                        }
+                        if (code >= 300 && code < 400 && rh.get("location") != null) {
+                            String next = Cctv.absolutize(url, rh.get("location"));
+                            if (next != null && !next.equals(url)) { url = next; redirected = true; break; }
+                        }
+
+                        long lat = probeCost(t0);
+                        // IPTVChecker：403/451/426/423 = 地域/鉴权限制
+                        if (code == 403 || code == 451 || code == 426 || code == 423)
+                            return new Probe(code, Probe.GEO, lat, "HTTP " + code + " (地域/鉴权)", "");
+                        if (!aliveOf(code))
+                            return new Probe(code, Probe.CONNECT, lat, "HTTP " + code, "");
+
+                        // 2xx：读前 256 字节，识别返回 200 的 HTML 软错误页（m3u8 尤其常见）
+                        String head = "";
+                        try {
+                            byte[] peek = new byte[256];
+                            int n = in.read(peek);
+                            if (n > 0) head = new String(peek, 0, n, "UTF-8");
+                        } catch (Throwable ignore) {}
+                        return new Probe(code, Probe.OK, lat, "HTTP " + code, head);
+                    } catch (java.net.SocketTimeoutException te) {
+                        markBad(host, ip);
+                        lastErr = te;
+                    } catch (Exception e) {
+                        markBad(host, ip);
+                        lastErr = e;
+                    } finally {
+                        try { sock.close(); } catch (Exception ignore) {}
+                    }
+                }
+                if (redirected) continue;
+                if (lastErr instanceof java.net.SocketTimeoutException)
+                    return new Probe(0, Probe.TIMEOUT, probeCost(t0), "连接/读取超时", "");
+                String detail = lastErr == null ? "连接失败"
+                        : lastErr.getClass().getSimpleName()
+                        + (lastErr.getMessage() == null ? "" : ": " + lastErr.getMessage());
+                return new Probe(0, Probe.CONNECT, probeCost(t0), detail, "");
+            }
+            return new Probe(0, Probe.CONNECT, probeCost(t0), "重定向过多", "");
+        } catch (Exception e) {
+            return new Probe(0, Probe.CONNECT, probeCost(t0),
+                    e.getClass().getSimpleName()
+                            + (e.getMessage() == null ? "" : ": " + e.getMessage()), "");
+        }
+    }
+
+    private static boolean aliveOf(int code) { return code >= 200 && code < 300; }
 }

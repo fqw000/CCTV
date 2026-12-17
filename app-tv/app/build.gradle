@@ -11,8 +11,9 @@ android {
         applicationId 'com.cctv.live'
         minSdk 23
         targetSdk 23
-        versionCode 55
-        versionName '10.45-media3'
+        // 合并 main V10.60 后测试版本：与主线 70/10.60 及点播测试版 9001 错开
+        versionCode 9002
+        versionName '10.60-media3'
         multiDexEnabled true
         // 目标老电视为 32 位；IJK so 仅 armeabi-v7a。
         // 若同时打入 NextLib 的 arm64 so，64 位设备只会装 arm64 库 → IJK 加载失败。

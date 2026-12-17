@@ -21,6 +21,7 @@ import android.widget.Toast;
 import android.widget.VideoView;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -46,6 +47,13 @@ public class MainActivity extends Activity {
     private boolean softMode = false;
     /** V10.45：Media3/ExoPlayer + FFmpeg 扩展（TextureView，可被系统截屏）。 */
     private Media3Player media3 = null;
+    /** V10.45：播放器操作代次。每次 stop / restart / 切内核都递增，延迟回调凭代次作废过期任务，
+     *  避免切内核时多个在途回调对同一 IJK 实例并发 reset/setDataSource/prepareAsync 触发 native 崩溃。 */
+    private int playerGen = 0;
+    /** V10.45：内核切换静默期，期间忽略播放器错误回调并阻止重连重入。 */
+    private boolean switchingCore = false;
+    /** V10.45：切换后短暂吞错窗口（毫秒），过滤旧内核 reset 时异步上报的伪错误。 */
+    private long suppressPlayerErrorsUntil = 0L;
     /** V10.38：当前第三方是否走直连 m3u8；直连失败的频道 key 记入 fallbackDirectKey，换台自然失效。 */
     private boolean thirdDirect = false;
     private String fallbackDirectKey = null;
@@ -127,6 +135,9 @@ public class MainActivity extends Activity {
         Diag.uiEnabled = Prefs.debug();
         Http.init(this);   // V10.13：恢复学到的成功 IP
         Sources.init(this); // EPG源 / 播放列表 / 全局UA
+        // V10.60/B1：先载入落盘测速结果，PlaylistRepo.init 建表时 Prefs.hideDead() 才能读到
+        // 已持久化的失效频道并即时过滤；原顺序（先建表后载入）导致启动首屏隐藏失效频道失效。
+        StreamCheck.init(this);   // V10.50：频道测速结果持久化
         PlaylistRepo.init(this); // V10.27：按当前播放列表构建活动频道表
         LogoRepo.init(this);
         EpgRepo.init(this);
@@ -157,19 +168,8 @@ public class MainActivity extends Activity {
         ui.postDelayed(playWatchdog, 1500);
         appStartAt = System.currentTimeMillis();
         Prefs.homeFocus(1);   // 新会话无历史：首页焦点回到「进入直播」（V10.43 首页 5 按钮：搜索在左）
-        // 播放列表异步联网解析：成功后整体替换频道表，并把在播频道按 key 重新定位。
-        final String wantedKey = currentKey();
-        PlaylistRepo.reload(new PlaylistRepo.Cb() {
-            public void onDone(boolean custom, int count, String error) {
-                if (error != null) { toast("播放列表加载失败：" + error); return; }
-                playing = Channels.indexOf(wantedKey);
-                Prefs.lastKey(wantedKey);
-                if (chScreen != null) chScreen.onEnterScreen();
-                if (guide != null) guide.onEnterScreen();
-                if (home != null) home.invalidate();
-                toast(custom ? "播放列表已生效 · " + count + " 路" : "已使用内置官方频道");
-            }
-        });
+        // V10.52：启动播放优先——缓存有效立即用缓存起播（不弹提示/不等待），缓存失效才请求列表。
+        bootstrapResources();
     }
 
     private void buildUi() {
@@ -209,6 +209,8 @@ public class MainActivity extends Activity {
         });
         video.setOnErrorListener(new android.media.MediaPlayer.OnErrorListener() {
             public boolean onError(android.media.MediaPlayer mp, int what, int extra) {
+                // V10.45：切内核/重连窗口内的旧内核错误直接吞掉，避免触发重连重入导致 native 崩溃
+                if (switchingCore || System.currentTimeMillis() < suppressPlayerErrorsUntil) return true;
                 buffering = false;
                 playErr++;
                 Diag.fail("播放器错误 what=" + what + " extra=" + extra
@@ -254,6 +256,8 @@ public class MainActivity extends Activity {
                 public void onFirstFrame() { Diag.step("IJK 首帧上屏"); }
                 public void onBuffering(int what) { Diag.step("IJK 缓冲 " + what); }
                 public void onError(int what, int extra) {
+                    // V10.45：切内核/重连窗口内的旧内核错误直接吞掉，避免触发重连重入导致 native 崩溃
+                    if (switchingCore || System.currentTimeMillis() < suppressPlayerErrorsUntil) return;
                     buffering = false;
                     playErr++;
                     Diag.fail("IJK 播放器错误 what=" + what + " extra=" + extra
@@ -446,7 +450,10 @@ public class MainActivity extends Activity {
         if (Math.abs(inset - imeInsetPx) < 2) return;
         imeInsetPx = inset;
         if (inputScreen != null) inputScreen.setImeInset(inset);
-        if (settings != null) settings.setImeInset(inset);
+        // V10.56：InputScreen 是全屏浮层，自带 applyImeShift 让焦点输入框露出，
+        // 底层设置页不该跟着重排（否则背景整体上移/压缩、视觉跳动）。
+        // 只有设置页自身的 UA 内联输入框（画在面板里、非弹窗）才需要底层跟随键盘避让。
+        if (settings != null) settings.setImeInset(uaInlineVisible() ? inset : 0);
     }
 
     private final Runnable imePoke = new Runnable() {
@@ -759,15 +766,24 @@ public class MainActivity extends Activity {
      */
     private void restartPlayer(final Uri uri, final String key,
                                final String headerSpec, final boolean direct) {
+        // V10.45：捕获本次操作代次。任何新的 stop/restart/切内核都会递增 playerGen，
+        // 使本回调过期作废，杜绝两个在途回调对同一播放器并发 setDataSource/reset。
+        final int gen = ++playerGen;
         buffering = true;
         ui.removeCallbacks(bufPoll);
         bufTries = 0;
+        // V10.45：无条件停掉两套播放器。原实现只在 softMode 时停 IJK，
+        // 从 IJK 切到系统内核时 softMode 已置 false → 旧 IJK 带着已销毁的 Surface 继续解码，
+        // 是 native 崩溃（乃至重启）的直接触发点。soft.stop() 自身幂等且开销极低。
         try { video.stopPlayback(); } catch (Throwable ignore) {}
-        if (softMode && soft != null) try { soft.stop(); } catch (Throwable ignore) {}
+        // 三套播放器全部无条件停：切内核时避免旧内核带着已销毁的 Surface 继续解码（native 崩溃点）。
+        if (soft != null) try { soft.stop(); } catch (Throwable ignore) {}
         if (media3 != null) try { media3.stop(); } catch (Throwable ignore) {}
         ui.postDelayed(new Runnable() {
             public void run() {
-                if (!key.equals(streamKey)) return;
+                // 代次作废在途回调 + 静默期二次确认，杜绝并发 reset/setDataSource 竞态。
+                if (gen != playerGen || !key.equals(streamKey)) return;
+                if (switchingCore) return;
                 // V10.45：官方按「播放器内核」，第三方按「第三方内核」独立选择。
                 //   CORE_SYSTEM = 系统 VideoView/LibVLC（硬解，截屏抓不到）
                 //   CORE_IJK    = IJK FFmpeg（官方软解容错）
@@ -935,13 +951,12 @@ public class MainActivity extends Activity {
     /** V10.45：媒体信息里显示的内核名称。 */
     private String coreDisplayName(String key, boolean direct) {
         int c = activeCore(key);
-        String core = c == Prefs.CORE_MEDIA3 ? "Media3+FFmpeg · TextureView"
-                : c == Prefs.CORE_IJK ? "IJK FFmpeg · 软解" : "系统 VideoView/LibVLC";
+        String core = coreName(c);
         if (direct) return core + " · 第三方直连";
         return core + (PlaylistRepo.custom(key) ? " · 代理回退" : " · 官方代理");
     }
 
-    /** V10.45：当前频道实际使用的内核（官方/第三方可不同）。 */
+    /** V10.45：当前频道实际使用的内核（官方/第三方可不同，内核不可用自动降级系统）。 */
     int activeCore(String key) {
         if (key == null) return Prefs.playerCore();
         int c = PlaylistRepo.custom(key) ? Prefs.thirdCore() : Prefs.playerCore();
@@ -950,7 +965,56 @@ public class MainActivity extends Activity {
         return c;
     }
 
+    private static String coreName(int c) {
+        return c == Prefs.CORE_MEDIA3 ? "Media3+FFmpeg · TextureView"
+                : c == Prefs.CORE_IJK ? "IJK FFmpeg · 软解" : "系统 VideoView/LibVLC";
+    }
+
+    /**
+     * V10.45：串行化播放器内核切换（主线 native 崩溃修复 + media3 三内核扩展）。
+     *
+     * 切内核涉及多套 native 播放器 + SurfaceView 的可见性翻转，是最容易 native 崩溃的路径：
+     * 旧实现直接在 UI 线程改 Prefs 并 reconnect()，而 restartPlayer 的延迟回调可能仍在途，
+     * 两个回调对同一实例并发 reset/setDataSource，叠加 SurfaceView 销毁竞争，偶发崩溃乃至重启。
+     *
+     * 现在：静默期先停三套播放器并递增代次作废在途回调 → 切换内核并落盘 →
+     * 延迟 400ms 等 native reset 与 Surface 生命周期收尾 → 再重新拉流，期间吞掉伪错误。
+     * media3 分支扩展：支持 CORE_MEDIA3，官方/第三方分别记忆内核（third 参数）。
+     */
+    void switchPlayerCore(final int core) { switchCore(core, false); }
+
+    /** media3 分支：第三方内核走同一串行化通道，避免与官方共用时的 native 竞态。 */
+    void switchThirdCore(final int core) { switchCore(core, true); }
+
+    private void switchCore(final int core, final boolean third) {
+        if (core != Prefs.CORE_SYSTEM && core != Prefs.CORE_IJK && core != Prefs.CORE_MEDIA3) return;
+        if (core == Prefs.CORE_IJK && soft == null) { toast("IJK 内核不可用，保持系统内核"); return; }
+        if (core == Prefs.CORE_MEDIA3 && media3 == null) { toast("Media3 内核不可用，保持系统内核"); return; }
+        if (switchingCore) return;   // 静默期内忽略重复切换
+        switchingCore = true;
+        playerGen++;                 // 作废所有在途 restartPlayer 回调
+        suppressPlayerErrorsUntil = System.currentTimeMillis() + 1200L;
+        try { video.stopPlayback(); } catch (Throwable ignore) {}
+        if (soft != null) try { soft.stop(); } catch (Throwable ignore) {}
+        if (media3 != null) try { media3.stop(); } catch (Throwable ignore) {}
+        overlay.invalidate();
+        if (third) Prefs.thirdCore(core);
+        else { Prefs.playerCore(core); softMode = (core == Prefs.CORE_IJK) && soft != null; }
+        fallbackDirectKey = null;    // 切内核后重新尝试最优线路
+        toast("已切换" + (third ? "第三方" : "官方") + "内核 → " + coreName(core));
+        ui.postDelayed(new Runnable() {
+            public void run() {
+                switchingCore = false;
+                if (!isFinishing()) playCurrent();
+            }
+        }, 400L);
+    }
+
     void reconnect() {
+        // V10.45：递增代次，作废此前所有挂起的 restartPlayer 延迟回调，
+        // 保证同一时刻只有一个启动链在跑；吞掉旧内核 reset 期间上报的伪错误。
+        playerGen++;
+        suppressPlayerErrorsUntil = System.currentTimeMillis() + 700L;
         // V10.38：从 Prefs 同步内核设置（设置页切换只改了 Prefs，内存值可能过期）。
         // so 加载失败时强制系统内核，避免 IJK 不可用还去用它。
         softMode = (Prefs.playerCore() == Prefs.CORE_IJK) && soft != null;
@@ -1302,18 +1366,11 @@ public class MainActivity extends Activity {
                 break;
             case ControlHud.A_HW:
             case ControlHud.A_SW: {
-                // V10.45：内核按钮对当前频道生效；官方与第三方分别记忆内核。
+                // V10.45 融合：内核按钮对当前频道生效，官方/第三方分别记忆；
+                // 走串行化通道 switchCore，杜绝 native 竞态（主线崩溃修复）。
                 int target = index == ControlHud.A_HW ? Prefs.CORE_SYSTEM : Prefs.CORE_IJK;
                 boolean third = PlaylistRepo.custom(currentKey());
-                if (third) Prefs.thirdCore(target);
-                else {
-                    Prefs.playerCore(target);
-                    softMode = target == Prefs.CORE_IJK;
-                }
-                fallbackDirectKey = null;
-                toast("已切换" + (third ? "第三方" : "官方") + "内核 → "
-                        + (target == Prefs.CORE_IJK ? "IJK FFmpeg" : "系统 VideoView"));
-                reconnect();
+                switchCore(target, third);
                 break;
             }
             case ControlHud.A_FRAME:
@@ -1505,9 +1562,26 @@ public class MainActivity extends Activity {
         inputScreen.open(title, initial, validateType, okLabel, cb);
     }
 
+    /** V10.45：可隐藏输入框上方提示文字，避免与标题栏重复（搜索弹窗用）。 */
+    void promptInputNoLabel(String title, String initial, String validateType, String okLabel,
+                            InputScreen.Cb cb) {
+        inputScreen.open(title, initial, validateType, okLabel, cb, false);
+    }
+
+    /** V10.55：自定义输入框上方提示文字（Header 编辑页显示格式说明；null 则隐藏避免与标题重复）。 */
+    void promptInputWithHint(String title, String initial, String validateType, String hint,
+                             InputScreen.Cb cb) {
+        inputScreen.openWithHint(title, initial, validateType, hint, cb);
+    }
+
     /** 名称 + URL 合并输入面板。 */
     void promptPair(String title, String nameInit, String urlInit, InputScreen.Cb2 cb) {
         inputScreen.openPair(title, nameInit, urlInit, cb);
+    }
+
+    /** V10.53：EPG 源输入面板——名称 + URL + 偏移量步进器。 */
+    void promptEpg(String title, String nameInit, String urlInit, int offset, InputScreen.Cb3 cb) {
+        inputScreen.openEpgPair(title, nameInit, urlInit, offset, cb);
     }
 
     /** 设置页：循环切换线路模式并重连。 */
@@ -1597,11 +1671,197 @@ public class MainActivity extends Activity {
         if (!present) reconnect();     // 当前频道被隐藏/不见了 → 换台重连
     }
 
+    /* ===== V10.52：启动编排（缓存优先起播 + 后台静默更新 + pop 过程/结果回显） ===== */
+
+    private final Runnable silentUpdateTask = new Runnable() {
+        public void run() { silentUpdateResources(); }
+    };
+
+    // V10.58/T4：EPG 自动更新（独立开关，不受播放列表 autoUpdate 影响）
+    private final Runnable epgAutoUpdateTask = new Runnable() {
+        public void run() { EpgRepo.autoRefreshAll(); }
+    };
+
+    void scheduleEpgAutoUpdate(long delay) {
+        ui.removeCallbacks(epgAutoUpdateTask);
+        if (!Prefs.epgAutoUpdate()) return;
+        ui.postDelayed(epgAutoUpdateTask, delay);
+    }
+
+    /**
+     * 启动资源编排：
+     * - 缓存有效 / 内置官方：Channels.ALL 已是缓存表，立即可播，不弹提示、不等待；延迟后静默更新。
+     * - 缓存失效：启动时才请求当前生效列表（过程条），拿到后立即定位可播，随后同样静默更新。
+     */
+    void bootstrapResources() {
+        // V10.58/T4：EPG 自动更新独立调度，与播放列表加载并行、不阻塞起播
+        scheduleEpgAutoUpdate(3500L);
+        // V10.59：持续打开满 1 小时分批静默更新所有第三方资源 + 测速
+        scheduleHourlySilent();
+        Sources.Playlist p = Sources.currentPlaylist();
+        final String wantedKey = currentKey();
+        if (PlaylistRepo.hasUsableCache(p)) {
+            // 缓存有效：init() 已 applyCustom 建表，playing 已按 lastKey 定位，直接可播。
+            scheduleSilentUpdate(2500L);
+        } else {
+            // 缓存失效：必须联网拉取一次才能播，告知过程；不成功也保留内置表避免卡死。
+            if (msg != null) msg.showProgress("正在加载播放列表…");
+            PlaylistRepo.reload(new PlaylistRepo.Cb() {
+                public void onDone(boolean custom, int count, String error) {
+                    if (error != null) {
+                        if (msg != null) msg.show("播放列表加载失败：" + error);
+                        return;
+                    }
+                    playing = Channels.indexOf(wantedKey);
+                    if (playing < 0) playing = 0;
+                    Prefs.lastKey(wantedKey);
+                    if (chScreen != null) chScreen.onEnterScreen();
+                    if (guide != null) guide.onEnterScreen();
+                    if (home != null) home.invalidate();
+                    if (msg != null) msg.show(custom ? "播放列表已就绪 · " + count + " 路" : "已使用内置官方频道");
+                    scheduleSilentUpdate(2500L);
+                }
+            });
+        }
+    }
+
+    /** 延迟调度后台静默更新（可取消，避免切列表后旧任务误触发）。 */
+    void scheduleSilentUpdate(long delay) {
+        ui.removeCallbacks(silentUpdateTask);
+        if (!Prefs.autoUpdate()) return;
+        ui.postDelayed(silentUpdateTask, delay);
+    }
+
+    void cancelSilentUpdate() { ui.removeCallbacks(silentUpdateTask); }
+
+    /* ===== V10.59：应用持续打开 1 小时后，分批静默更新所有第三方资源 + 测速 ===== */
+    private final Runnable hourlySilentTask = new Runnable() {
+        public void run() { batchedSilentRefresh(); }
+    };
+
+    /** 启动满 1 小时触发一次；全局开关关闭则不排定。 */
+    void scheduleHourlySilent() {
+        ui.removeCallbacks(hourlySilentTask);
+        if (!Prefs.autoUpdate() && !Prefs.epgAutoUpdate()) return;
+        ui.postDelayed(hourlySilentTask, 60L * 60L * 1000L);
+    }
+
+    void cancelHourlySilent() { ui.removeCallbacks(hourlySilentTask); }
+
+    /**
+     * V10.59：分批陆续更新（避免集中）——每隔 8 秒更新一个第三方播放列表，
+     * 全部列表更新完后再触发一次当前生效列表测速。EPG 仍走按源开关的自动更新。
+     */
+    private void batchedSilentRefresh() {
+        final List<Sources.Playlist> all = Sources.playlists();
+        final List<Integer> targets = new ArrayList<Integer>();
+        for (int i = 0; i < all.size(); i++) {
+            Sources.Playlist p = all.get(i);
+            if (PlaylistRepo.isBuiltin(p) || !p.autoUpdate) continue;
+            targets.add(Integer.valueOf(i));
+        }
+        Diag.log("定时静默更新：待更新 " + targets.size() + " 个播放列表（分批）");
+        if (Prefs.epgAutoUpdate()) EpgRepo.autoRefreshAll();
+        final int[] cursor = {0};
+        Runnable step = new Runnable() {
+            public void run() {
+                if (cursor[0] >= targets.size()) {
+                    // 全部更新完：对当前生效列表静默测速（开关开启时）
+                    if (Prefs.speedCheck()) startSpeedCheckCurrent(true);
+                    Diag.log("定时静默更新完成");
+                    return;
+                }
+                final int idx = targets.get(cursor[0]).intValue();
+                cursor[0]++;
+                PlaylistRepo.refreshOne(idx, new PlaylistRepo.Cb() {
+                    public void onDone(boolean custom, int count, String error) {
+                        Diag.log("定时更新列表[" + idx + "] "
+                                + (error == null ? "成功 " + count + " 路" : "失败：" + error));
+                        if (error == null && idx == Sources.plSel()) {
+                            // 当前生效列表：重建频道表，不重连避免打断播放
+                            reloadChannelsFromCache();
+                        }
+                        if (settings != null) settings.invalidate();
+                    }
+                });
+                ui.postDelayed(this, 8000L);   // 分批间隔，避免集中请求
+            }
+        };
+        ui.post(step);
+    }
+
+    /**
+     * 后台静默更新当前生效播放列表：校验后覆盖、失败保留；不打断播放、不重连。
+     * pop 走"过程 → 结果"两段，结果与播放列表更新用不同文案避免混淆。
+     */
+    void silentUpdateResources() {
+        Sources.Playlist p = Sources.currentPlaylist();
+        if (PlaylistRepo.isBuiltin(p)) return;   // 内置官方无需更新
+        if (!p.autoUpdate) return;               // V10.59：该列表关闭了自动更新则跳过
+        final String wantedKey = currentKey();
+        if (msg != null) msg.showProgress("正在后台更新播放列表…");
+        PlaylistRepo.refreshCurrent(new PlaylistRepo.Cb() {
+            public void onDone(boolean custom, int count, String error) {
+                if (error != null) {
+                    if (msg != null) msg.show("已是最新 · 保留原数据");
+                    return;
+                }
+                int idx = Channels.indexOf(wantedKey);
+                playing = idx >= 0 ? idx : 0;
+                Prefs.lastKey(wantedKey);
+                if (chScreen != null) chScreen.onEnterScreen();
+                if (guide != null) guide.onEnterScreen();
+                if (home != null) home.invalidate();
+                if (msg != null) msg.show("后台更新完成 · " + count + " 路");
+                String bound = PlaylistRepo.takeBoundEpg();
+                if (bound.length() > 0) refreshEpg();
+                // V10.50：更新后静默后台测速（开关开启时）
+                if (Prefs.speedCheck()) ui.postDelayed(new Runnable() {
+                    public void run() { startSpeedCheckCurrent(true); }
+                }, 1500L);
+            }
+        });
+    }
+
+    /** V10.50：隐藏失效频道开关切换后，按缓存重建频道表（含过滤）。 */
+    void reapplyChannelTable() { reloadChannelsFromCache(); }
+
+    /** V10.58/T5：隐藏失效频道开启时，若当前列表尚无测速结果则后台触发一次测速。 */
+    void ensureSpeedForCurrent() {
+        Sources.Playlist p = Sources.currentPlaylist();
+        if (Sources.isBuiltinUrl(p.url)) return;   // 内置官方不测速
+        String tag = StreamCheck.listTag(p.url);
+        if (StreamCheck.lastCheckAt(tag) > 0) return;   // 已有结果，不重复测
+        ui.postDelayed(new Runnable() {
+            public void run() { startSpeedCheckCurrent(true); }
+        }, 300L);
+    }
+
+    /** V10.50：对当前生效播放列表做后台测速（silent=true 不弹过程提示）。 */
+    void startSpeedCheckCurrent(final boolean silent) {
+        if (StreamCheck.running()) return;
+        final Sources.Playlist p = Sources.currentPlaylist();
+        if (Sources.isBuiltinUrl(p.url)) return;   // 内置官方频道不测速
+        List<Channels.Ch> chans = Channels.ALL;
+        String tag = StreamCheck.listTag(p.url);
+        StreamCheck.check(chans, tag, silent, null, null,
+                new StreamCheck.DoneCb() {
+                    public void onDone(int alive, int dead, int total) {
+                        if (total == 0) return;
+                        if (!silent) toast("测速完成：可用 " + alive + " / 失效 " + dead);
+                        if (Prefs.hideDead()) reapplyChannelTable();
+                        if (settings != null) settings.invalidate();
+                        if (chScreen != null) chScreen.invalidate();
+                    }
+                });
+    }
+
     /** 设置页切换播放列表后立即生效。 */
     void applyPlaylistChange() { applyPlaylistChange(false); }
 
     /** V10.35：silent=true 时不弹"播放列表已生效"提示，供清除缓存等场景避免覆盖自身提示。 */
     void applyPlaylistChange(final boolean silent) {
+        cancelSilentUpdate();   // V10.52：取消启动排定的静默更新，切列表走自己的加载链路
         final String wantedKey = currentKey();
         PlaylistRepo.reload(new PlaylistRepo.Cb() {
             public void onDone(boolean custom, int count, String error) {
@@ -1633,6 +1893,25 @@ public class MainActivity extends Activity {
                     toast("已绑定列表自带 EPG · " + bound);
                     refreshEpg();
                 }
+                // V10.50：列表更新后对当前生效列表静默后台测速（仅对当前列表）
+                if (Prefs.speedCheck()) ui.postDelayed(new Runnable() {
+                    public void run() { startSpeedCheckCurrent(true); }
+                }, 2000L);
+            }
+        }, new PlaylistRepo.Cb() {
+            // V10.60/B2：缓存命中已生效、网络刷新完成后的轻量回调——
+            // 不重复 reconnect / toast / 测速调度，只把 playing 对齐到在播频道 key 并刷新 UI。
+            public void onDone(boolean custom, int count, String error) {
+                if (error != null) return;   // 缓存已生效，网络失败静默保留
+                String key = streamKey != null && streamKey.length() > 0 ? streamKey : currentKey();
+                int idx = Channels.indexOf(key);
+                if (idx >= 0) { playing = idx; Prefs.lastKey(key); }
+                if (chScreen != null) chScreen.onEnterScreen();
+                if (guide != null) guide.onEnterScreen();
+                if (home != null) home.invalidate();
+                if (settings != null) settings.invalidate();
+                String bound = PlaylistRepo.takeBoundEpg();
+                if (bound.length() > 0) refreshEpg();
             }
         });
     }
@@ -1642,11 +1921,27 @@ public class MainActivity extends Activity {
         EpgRepo.clearAll();
         PlaylistRepo.clearCache();
         LogoRepo.clearCache();
+        StreamCheck.clearAll();   // V10.50：清除缓存时一并清除测速结果
         Http.clearDns();
+        // V10.60/B5：缓存清空后时间戳也要清掉，详情页不再显示"旧的上次更新时间"；
+        // 随后走自动更新流程重新拉取，成功时再写入新的时间戳。
+        Sources.clearUpdateTimes(null);
+        // 播放列表由 applyPlaylistChange→reload 重新拉取（成功时 toCache 写入新时间戳）。
+        // EPG 的 prefetch 路径不写时间戳，补一次按开关的自动更新流程以写回新时间。
+        scheduleEpgAutoUpdate(600L);
         // V10.35：reload 走静默模式，避免其回调的"播放列表已生效"覆盖"缓存已清除"提示。
         applyPlaylistChange(true);
         refreshEpg();
         toast("缓存已清除，正在重新加载");
+    }
+
+    /** V10.55：只清除全部 EPG 缓存（设置-管理电视指南-清除EPG缓存），不触碰播放列表/测速数据。 */
+    void clearEpgCache() {
+        EpgRepo.clearAll();
+        Sources.clearUpdateTimes("ep");    // V10.60/B5：清 EPG 缓存同时清 ep 更新时间戳
+        scheduleEpgAutoUpdate(600L);       // V10.60/B5：清后触发 EPG 自动更新写入新时间
+        refreshEpg();
+        toast("EPG 缓存已清除，正在重新加载");
     }
 
     void refreshEpg() {
@@ -1665,7 +1960,7 @@ public class MainActivity extends Activity {
 
     /** 设置页「更新当前节目单」：只更新当前生效的 EPG 源，下载并校验有效后才覆盖缓存。 */
     void updateCurrentEpg() {
-        toast("正在更新当前节目单…");
+        if (msg != null) msg.showProgress("正在更新当前节目单…");
         EpgRepo.refreshCurrent(new EpgRepo.RefreshCb() {
             public void onDone(boolean ok, String message) {
                 if (ok) {
@@ -1683,7 +1978,7 @@ public class MainActivity extends Activity {
 
     /** 管理电视指南「更新所有EPG」：逐个下载全部 EPG 源，成功才覆盖各自的本地缓存。 */
     void updateAllEpg() {
-        toast("正在更新所有 EPG 源…");
+        if (msg != null) msg.showProgress("正在更新所有 EPG 源…");
         EpgRepo.refreshAll(new EpgRepo.RefreshCb() {
             public void onDone(boolean ok, String message) {
                 toast(message);
@@ -1700,7 +1995,7 @@ public class MainActivity extends Activity {
     /** 设置页「更新当前播放列表」：重新下载当前列表，解析出有效频道后才覆盖缓存。 */
     void updateCurrentPlaylist() {
         final String wantedKey = currentKey();
-        toast("正在更新当前播放列表…");
+        if (msg != null) msg.showProgress("正在更新当前播放列表…");
         PlaylistRepo.refreshCurrent(new PlaylistRepo.Cb() {
             public void onDone(boolean custom, int count, String error) {
                 if (error != null) {
@@ -1727,13 +2022,53 @@ public class MainActivity extends Activity {
                     toast("已绑定列表自带 EPG · " + bound);
                     refreshEpg();
                 }
+                // V10.50：更新当前列表后静默后台测速
+                if (Prefs.speedCheck()) ui.postDelayed(new Runnable() {
+                    public void run() { startSpeedCheckCurrent(true); }
+                }, 2000L);
+            }
+        });
+    }
+
+    /** V10.59：单个列表设置页「重新拉取播放列表」——刷新指定列表缓存；若它是当前生效列表则重建频道表并重连。 */
+    void updatePlaylistAt(final int index) {
+        final List<Sources.Playlist> all = Sources.playlists();
+        if (index < 0 || index >= all.size()) return;
+        final boolean isCurrent = index == Sources.plSel();
+        final Sources.Playlist target = all.get(index);
+        if (msg != null) msg.showProgress("正在重新拉取「" + target.name + "」…");
+        PlaylistRepo.refreshOne(index, new PlaylistRepo.Cb() {
+            public void onDone(boolean custom, int count, String error) {
+                if (error != null) {
+                    toast("重新拉取失败：" + error + "，已保留原数据");
+                    return;
+                }
+                if (isCurrent) {
+                    final String wantedKey = currentKey();
+                    int idx = Channels.indexOf(wantedKey);
+                    boolean present = idx >= 0 && idx < Channels.ALL.size()
+                            && Channels.ALL.get(idx).key.equals(wantedKey);
+                    playing = present ? idx : 0;
+                    Prefs.lastKey(Channels.ALL.get(playing).key);
+                    streamKey = Channels.ALL.get(playing).key;
+                    if (chScreen != null) chScreen.onEnterScreen();
+                    if (guide != null) guide.onEnterScreen();
+                    if (home != null) home.invalidate();
+                    playErr = 0; Diag.reset(); reconnect();
+                    toast("「" + target.name + "」已更新 · " + count + " 路");
+                } else {
+                    toast("「" + target.name + "」已更新缓存 · " + count + " 路");
+                }
+                if (settings != null) settings.invalidate();
+                String bound = PlaylistRepo.takeBoundEpg();
+                if (bound.length() > 0) refreshEpg();
             }
         });
     }
 
     /** 管理播放列表「更新所有播放列表」：逐个下载，失败保留原缓存；仅当前列表变化时重连。 */
     void updateAllPlaylists() {
-        toast("正在更新所有播放列表…");
+        if (msg != null) msg.showProgress("正在更新所有播放列表…");
         PlaylistRepo.refreshAll(new PlaylistRepo.AllCb() {
             public void onDone(int ok, int fail, boolean currentUpdated, String error) {
                 if (error != null) { toast(error); return; }
@@ -1751,6 +2086,10 @@ public class MainActivity extends Activity {
                         playErr = 0; Diag.reset(); reconnect();
                     }
                 }
+                // V10.50：更新所有列表后也仅对当前使用的列表静默测速
+                if (Prefs.speedCheck()) ui.postDelayed(new Runnable() {
+                    public void run() { startSpeedCheckCurrent(true); }
+                }, 2000L);
             }
         });
     }

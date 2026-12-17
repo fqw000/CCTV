@@ -74,14 +74,31 @@ final class EpgRepo {
         return day;
     }
 
-    /** 已缓存则直接返回，否则返回 null 并触发后台加载。 */
+    /**
+     * V10.59：节目单缓存有效期——缓存到"节目清单最后一条结束时间"前。
+     * 超过有效期（最后节目已结束）视为过期，触发重新拉取，避免显示昨日残留。
+     */
+    private static boolean withinValidity(List<Program> list) {
+        if (list == null || list.isEmpty()) return false;
+        long maxEnd = 0;
+        for (int i = 0; i < list.size(); i++) {
+            long e = list.get(i).end;
+            if (e > maxEnd) maxEnd = e;
+        }
+        if (maxEnd <= 0) return true;   // 无有效结束时间，沿用原逻辑
+        long now = System.currentTimeMillis() / 1000L;
+        // 留 5 分钟余量：节目单最后节目结束前 5 分钟即视为临期，提前刷新
+        return now < maxEnd - 300L;
+    }
+
+    /** 已缓存且仍在节目单有效期内则直接返回，否则返回 null 并触发后台加载。 */
     static List<Program> get(final String ch, final Cb cb) {
         String d = dayKey();
         List<Program> list = CACHE.get(ch);
-        if (list != null) return list;
+        if (list != null && withinValidity(list)) return list;
 
         list = fromPrefs(ch, d, sourceTag());
-        if (list != null) {
+        if (list != null && withinValidity(list)) {
             CACHE.put(ch, list);
             return list;
         }
@@ -100,11 +117,13 @@ final class EpgRepo {
                     UI.post(new Runnable() {
                         public void run() {
                             LOADING.remove(ch);
-                            if (gotF != null && !gotF.isEmpty()) {
-                                CACHE.put(ch, gotF);
-                                if (cb != null) cb.onLoaded(ch);
-                                if (global != null) global.onLoaded(ch);
-                            }
+                            if (gotF != null && !gotF.isEmpty()) CACHE.put(ch, gotF);
+                            // V10.46：无论成功/失败都通知 UI 重绘。
+                            // 原实现仅在成功时回调，失败时 LOADING 已清除但画面仍停在
+                            // "正在获取节目单…"（isLoading 已 false，却无刷新触发），
+                            // 国际频道等无 EPG 频道会一直显示"正在获取"。
+                            if (cb != null) cb.onLoaded(ch);
+                            if (global != null) global.onLoaded(ch);
                         }
                     });
                 }
@@ -172,19 +191,47 @@ final class EpgRepo {
         final int cur = Sources.epgSel();
         POOL.execute(new Runnable() {
             public void run() {
-                int okN = 0, failN = 0;
+                int okN = 0, failN = 0, skipN = 0;
                 for (int i = 0; i < list.size(); i++) {
-                    Object[] r = refreshOne(list.get(i), d, i == cur);
+                    // V10.57：按源自动更新开关——关闭的源跳过（当前生效源始终更新，不影响在看的节目单）
+                    Sources.EpgSource src = list.get(i);
+                    if (!src.autoUpdate && i != cur) { skipN++; continue; }
+                    Object[] r = refreshOne(src, d, i == cur);
                     if ((Boolean) r[0]) okN++; else failN++;
                 }
-                final int fOk = okN, fFail = failN;
-                final String msg = fOk == 0
+                final int fOk = okN, fFail = failN, fSkip = skipN;
+                final String msg = (fOk == 0 && fFail == 0)
+                        ? "没有可更新的 EPG 源（已关闭自动更新）"
+                        : fOk == 0
                         ? "全部 " + fFail + " 个 EPG 源更新失败（已保留原数据）"
                         : "已更新 " + fOk + " 个 EPG 源"
-                                + (fFail > 0 ? "，失败 " + fFail + " 个（已保留原数据）" : "");
+                                + (fFail > 0 ? "，失败 " + fFail + " 个" : "")
+                                + (fSkip > 0 ? "，跳过 " + fSkip + " 个（已关闭）" : "")
+                                + (fFail > 0 || fSkip > 0 ? "（已保留原数据）" : "");
                 UI.post(new Runnable() {
                     public void run() { if (cb != null) cb.onDone(fOk > 0, msg); }
                 });
+            }
+        });
+    }
+
+    /**
+     * V10.58/T4：启动后台自动更新 EPG——严格按每个源的 autoUpdate 开关过滤，
+     * 当前生效源也尊重其开关（与手动「更新所有EPG」强制刷当前源不同）。
+     * 静默执行，无需 UI 回调。
+     */
+    static void autoRefreshAll() {
+        if (!Prefs.epgAutoUpdate()) return;
+        final List<Sources.EpgSource> list = Sources.epgSources();
+        final String d = dayKey();
+        final int cur = Sources.epgSel();
+        POOL.execute(new Runnable() {
+            public void run() {
+                for (int i = 0; i < list.size(); i++) {
+                    Sources.EpgSource src = list.get(i);
+                    if (!src.autoUpdate) continue;               // 按源开关，当前源同样遵守
+                    refreshOne(src, d, i == cur);
+                }
             }
         });
     }
@@ -197,10 +244,18 @@ final class EpgRepo {
         final String tag = tagOf(src);
         try {
             if (Sources.isXmltv(src)) {
+                // V10.60/B4：EPG 源 URL 路径必须是 xml 文件，避免把任意链接当节目单拉。
+                if (!Sources.allowedEpgUrl(src.url)) {
+                    return new Object[]{Boolean.FALSE, "EPG 地址不是 xml 文件"};
+                }
                 final XmlTv.Data data = XmltvEpgSource.download(src);
                 if (data == null || data.programs.isEmpty()) {
                     return new Object[]{Boolean.FALSE, "节目单为空"};
                 }
+                // V10.58/T10：只要成功下载到节目数据就记录更新时间——
+                // 原实现把 touchUpdate 放在 keys.isEmpty() 之后，fanmingming 的 e.xml
+                // 若 tvg-id 没匹配上任何频道，就提前 return 导致「上次更新」始终不显示。
+                Sources.touchUpdate("ep", src.url);
                 final List<String> keys = new ArrayList<String>();
                 final List<List<Program>> vals = new ArrayList<List<Program>>();
                 for (int i = 0; i < Channels.ALL.size(); i++) {
@@ -222,6 +277,7 @@ final class EpgRepo {
                         }
                     });
                 }
+                Sources.touchUpdate("ep", src.url);   // V10.54：记录上次成功更新时间
                 return new Object[]{Boolean.TRUE, keys.size() + " 路"};
             } else {
                 final List<String> keys = new ArrayList<String>();
@@ -242,6 +298,7 @@ final class EpgRepo {
                         }
                     });
                 }
+                Sources.touchUpdate("ep", src.url);   // V10.54：记录上次成功更新时间
                 return new Object[]{Boolean.TRUE, keys.size() + " 路"};
             }
         } catch (Throwable t) {
@@ -254,7 +311,7 @@ final class EpgRepo {
     static Program now(String ch) {
         List<Program> l = CACHE.get(ch);
         if (l == null) return null;
-        long t = System.currentTimeMillis() / 1000L;
+        long t = nowAdj();   // V10.53：按 EPG 源偏移对齐"正在播出"
         for (int i = 0; i < l.size(); i++) {
             Program p = l.get(i);
             if (p.start <= t && t < p.end) return p;
@@ -265,7 +322,7 @@ final class EpgRepo {
     static Program next(String ch) {
         List<Program> l = CACHE.get(ch);
         if (l == null) return null;
-        long t = System.currentTimeMillis() / 1000L;
+        long t = nowAdj();   // V10.53：按 EPG 源偏移对齐"接下来"
         for (int i = 0; i < l.size(); i++) {
             Program p = l.get(i);
             if (p.start > t) return p;
@@ -289,7 +346,35 @@ final class EpgRepo {
         return source().fetch(ch, d, sourceTag());
     }
 
+    /**
+     * V10.53：按当前 EPG 源的偏移量返回"用于比对节目表的当前时间"（秒）。
+     * 节目 start/end 仍是源原始时间戳；偏移只作用于比较基准，改偏移无需重拉缓存、即时生效。
+     * 正值=源时间整体偏慢（节目表落后真实时间），把比较基准前移，使"正在播出"对齐真实。
+     */
+    static long nowAdj() {
+        Sources.EpgSource s = Sources.currentEpg();
+        int offMin = s == null ? 0 : s.offsetMin;
+        return System.currentTimeMillis() / 1000L - offMin * 60L;
+    }
+
     /* ==================== 本地缓存 ==================== */
+
+    /**
+     * V10.46：缓存格式版本。旧格式（裸 JSON 数组）无归属校验，历史版本里
+     * programsFor 包含匹配过宽，把北京卫视节目写进了大量国际频道的 key 下，
+     * 造成「无节目单频道显示其他频道节目」。版本 2 写入归属摘要，读取时比对，
+     * 不匹配即丢弃并重新拉取，从根本上杜绝脏缓存串台。
+     */
+    private static final int CACHE_VER = 2;
+
+    /** 归属摘要：当前频道 identity（epgId + name），用于判定缓存是否属于本频道。 */
+    private static String ownerOf(String ch) {
+        Channels.Ch c = Channels.byKey(ch);
+        if (c == null) return "";
+        String epgId = c.epgId == null ? "" : c.epgId;
+        String name = c.name == null ? "" : c.name;
+        return epgId + "|" + name;
+    }
 
     static void save(String ch, String d, String tag, List<Program> list) {
         if (sp == null) return;
@@ -303,7 +388,11 @@ final class EpgRepo {
                 o.put("t", p.title);
                 a.put(o);
             }
-            sp.edit().putString("e_" + tag + "_" + ch + "_" + d, a.toString()).apply();
+            JSONObject wrapper = new JSONObject();
+            wrapper.put("v", CACHE_VER);
+            wrapper.put("c", ownerOf(ch));
+            wrapper.put("p", a);
+            sp.edit().putString("e_" + tag + "_" + ch + "_" + d, wrapper.toString()).apply();
         } catch (Throwable ignore) {}
     }
 
@@ -312,7 +401,15 @@ final class EpgRepo {
         String s = sp.getString("e_" + tag + "_" + ch + "_" + d, null);
         if (s == null) return null;
         try {
-            JSONArray a = new JSONArray(s);
+            JSONObject wrapper = new JSONObject(s);
+            // 旧格式（裸数组）无归属字段 → 一律丢弃，强制重拉，清除历史脏数据
+            if (wrapper.optInt("v", 0) != CACHE_VER) return null;
+            String owner = wrapper.optString("c", "");
+            String nowOwner = ownerOf(ch);
+            // 归属不匹配（含频道 identity 变化）→ 丢弃脏缓存
+            if (owner == null || !owner.equals(nowOwner)) return null;
+            JSONArray a = wrapper.optJSONArray("p");
+            if (a == null) return null;
             List<Program> out = new ArrayList<Program>(a.length());
             for (int i = 0; i < a.length(); i++) {
                 JSONObject o = a.getJSONObject(i);
@@ -320,6 +417,7 @@ final class EpgRepo {
             }
             return out.isEmpty() ? null : out;
         } catch (Throwable t) {
+            // 解析失败（含旧格式裸数组抛 JSONException）→ 丢弃
             return null;
         }
     }
