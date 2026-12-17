@@ -530,19 +530,31 @@ final class Http {
     }
 
     static byte[] get(String urlStr, Map<String, String> headers, int timeoutMs) throws Exception {
+        return request("GET", urlStr, headers, null, timeoutMs);
+    }
+
+    /**
+     * VOD-P3b：provider 脚本需要 POST（Upstash / Supabase / trybox serverFn）。
+     * 与 get 共用同一套 HTTPDNS / IPv4 优先 / 跳节点逻辑，仅请求行与 body 不同；
+     * GET 路径的字节输出与原先完全一致（method=GET、body=null 时不写 Content-Length）。
+     */
+    static byte[] request(String method, String urlStr, Map<String, String> headers,
+                          byte[] body, int timeoutMs) throws Exception {
+        final String m = (method == null || method.length() == 0) ? "GET" : method.toUpperCase(Locale.US);
         try {
-            return get0(urlStr, headers, timeoutMs);
+            return get0(urlStr, headers, timeoutMs, m, body);
         } catch (HttpError e) {
             throw e;
         } catch (Exception e) {
             // 连接超时 / 握手失败 / 读到一半断 —— 都归为"HTTP 层面失败"，不冒充播放器断开
             String n = e.getClass().getSimpleName();
-            String m = e.getMessage();
-            throw new HttpError(n + (m == null ? "" : ": " + m));
+            String msg = e.getMessage();
+            throw new HttpError(n + (msg == null ? "" : ": " + msg));
         }
     }
 
-    private static byte[] get0(String urlStr, Map<String, String> headers, int timeoutMs) throws Exception {
+    private static byte[] get0(String urlStr, Map<String, String> headers, int timeoutMs,
+                               String method, byte[] body) throws Exception {
         String url = urlStr;
         for (int hop = 0; hop <= MAX_REDIRECT; hop++) {
             URL u = new URL(url);
@@ -558,7 +570,7 @@ final class Http {
             List<String> ips = candidates(host);
             if (ips.isEmpty()) throw new HttpError("DNS 解析超时: " + host);
 
-            String reqText = buildRequest(host, path, headers);
+            String reqText = buildRequest(host, path, headers, method, body);
             byte[] resp = null;
             String redirectTo = null;
             Exception lastErr = null;
@@ -593,6 +605,7 @@ final class Http {
 
                     OutputStream out = sock.getOutputStream();
                     out.write(reqText.getBytes("ISO-8859-1"));
+                    if (body != null && body.length > 0) out.write(body);
                     out.flush();
 
                     InputStream in = new BufferedInputStream(sock.getInputStream(), 16384);
@@ -713,6 +726,25 @@ final class Http {
                 req.append(e.getKey()).append(": ").append(e.getValue()).append("\r\n");
             }
         }
+        req.append("Accept-Encoding: identity\r\n");
+        req.append("Connection: close\r\n\r\n");
+        return req.toString();
+    }
+
+    /** provider POST：在 GET 请求头上只改请求行并补 Content-Length。 */
+    private static String buildRequest(String host, String path, Map<String, String> headers,
+                                       String method, byte[] body) {
+        if ("GET".equals(method) && body == null) return buildRequest(host, path, headers);
+        StringBuilder req = new StringBuilder(256);
+        req.append(method).append(' ').append(path).append(" HTTP/1.1\r\n");
+        req.append("Host: ").append(host).append("\r\n");
+        if (headers != null) {
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                if ("Host".equalsIgnoreCase(e.getKey())) continue;
+                req.append(e.getKey()).append(": ").append(e.getValue()).append("\r\n");
+            }
+        }
+        req.append("Content-Length: ").append(body == null ? 0 : body.length).append("\r\n");
         req.append("Accept-Encoding: identity\r\n");
         req.append("Connection: close\r\n\r\n");
         return req.toString();

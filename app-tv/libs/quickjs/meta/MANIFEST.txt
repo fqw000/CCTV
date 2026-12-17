@@ -1,0 +1,15 @@
+# QuickJS AAR 拆解产物清单（由 split_quickjs_aar.sh 自动生成）
+# 源 AAR: /Users/wangqifei/Documents/stremio/NuvioTV/app/libs/quickjs-kt-android-1.0.5-nuvio.aar
+# 拆解时间: 2026-12-17 16:18:00
+
+## Java/Jar 产物
+kotlin-stdlib-2.3.0.jar | 1796996 bytes | sha256=887587c91713250ad52fe14ad9166d042c33835049890e9437f355ffc5a195b1
+kotlinx-coroutines-android-1.8.1.jar | 20466 bytes | sha256=a134dacf4e6578b29b32e97aa50548d09cb45e3cb3551ce77ac27e55e265d8f5
+kotlinx-coroutines-core-jvm-1.8.1.jar | 1546991 bytes | sha256=f3d4f5de1c391bbcc20f3b3435ccbac013521e76b6902d7d59635ec15c1f797e
+quickjs-classes.jar | 148010 bytes | sha256=d47a3b2c51c432ab3856a22a0233855d2c05711cc07d340fbb9437bccd2ded43
+
+## Native 产物（ABI 矩阵）
+ABI | 文件 | 大小 | 目标设备
+--- | --- | --- | ---
+arm64-v8a | libquickjs.so | 962008 bytes | 主流 TV 盒/手机
+armeabi-v7a | libquickjs.so | 708996 bytes | MiTV4A (API23/32bit)

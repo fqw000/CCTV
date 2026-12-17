@@ -37,7 +37,8 @@ import java.util.Map;
  */
 public class MainActivity extends Activity {
 
-    static final int S_HOME = 0, S_CH = 1, S_GUIDE = 2, S_SET = 3;
+    static final int S_HOME = 0, S_CH = 1, S_GUIDE = 2, S_SET = 3, S_VOD = 4,
+            S_VOD_SRC = 5, S_VOD_LIST = 6;   // VOD-P4：点播源管理 / 搜索与字幕结果页
 
     private FrameLayout root;
     private VideoView video;
@@ -59,6 +60,13 @@ public class MainActivity extends Activity {
     private ChannelScreen chScreen;
     private GuideScreen guide;
     private SettingsScreen settings;
+    /** VOD-P2：点播发现页 / 详情页 / 播放 HUD + 独立 VideoView。 */
+    private VodBrowseScreen vodBrowse;
+    private VodDetailScreen vodDetail;
+    private VodSourceScreen vodSources;
+    private VodListScreen vodList;
+    private VodPlayerHud vodHud;
+    private VideoView vodVideo;
     private PlayerOverlay overlay;
     /** V10.14：播放页弹出面板（频道列表 / 清晰度 / 线路）与半屏 EPG。 */
     private ListSheet listSheet;
@@ -139,6 +147,13 @@ public class MainActivity extends Activity {
         PlaylistRepo.init(this); // V10.27：按当前播放列表构建活动频道表
         LogoRepo.init(this);
         EpgRepo.init(this);
+        // VOD-GATE：点播是测试功能。总开关关闭时，三套点播存储/引擎一律不初始化，
+        // 组件不挂载、线程不启动，直播（含电视指南）独占主线程，彻底隔离。
+        if (Prefs.vodEnabled()) {
+            VodRepo.init(this);       // 点播源/缓存/进度（cctv_vod，与直播数据隔离）
+            VodImageRepo.init(this);  // 点播海报/背景图缓存（独立目录 vod-img）
+            VodJs.init(this);         // QuickJS 后台惰性加载
+        }
         EpgRepo.setListener(new EpgRepo.Cb() {
             public void onLoaded(String channel) {
                 if (home != null) home.invalidate();
@@ -157,6 +172,14 @@ public class MainActivity extends Activity {
             softMode = true;
         }
         if (softMode) Diag.step("IJK FFmpeg 通用内核已开启");
+        // VOD-GATE：所有点播自检入口同样受总开关约束（自检前若未开启则忽略）。
+        if (Prefs.vodEnabled() && getIntent() != null) {
+            if ("1".equals(getIntent().getStringExtra("vodselftest"))) VodService.selfTest();
+            if ("1".equals(getIntent().getStringExtra("qjsselftest"))) vodJsSelfTest();
+            if ("1".equals(getIntent().getStringExtra("vodpvselftest"))) VodService.selfTestSources();
+            if ("1".equals(getIntent().getStringExtra("vodnettest"))) VodService.selfTestNetwork();
+            if ("1".equals(getIntent().getStringExtra("vodplaytest"))) vodPlaySelfTest();
+        }
 
         buildUi();
         showScreen(S_HOME);
@@ -167,6 +190,12 @@ public class MainActivity extends Activity {
         Prefs.homeFocus(1);   // 新会话无历史：首页焦点回到「进入直播」（V10.43 首页 5 按钮：搜索在左）
         // V10.52：启动播放优先——缓存有效立即用缓存起播（不弹提示/不等待），缓存失效才请求列表。
         bootstrapResources();
+        // VOD-GATE：调试直达点播仅在总开关开启时生效
+        if (Prefs.vodEnabled() && getIntent() != null && "1".equals(getIntent().getStringExtra("vodopen"))) {
+            ui.postDelayed(new Runnable() {
+                public void run() { exitPlayer(); showScreen(S_VOD); }
+            }, 1500L);
+        }
     }
 
     private void buildUi() {
@@ -299,6 +328,10 @@ public class MainActivity extends Activity {
         addScreen(guide);
         addScreen(settings);
 
+        // VOD-GATE：总开关关闭时，点播四页与播放器完全不创建、不挂载。
+        // 直播体系的对象图里不存在任何点播 View，从根上杜绝卡顿与误触发。
+        if (Prefs.vodEnabled()) buildVodUi();
+
         // V10.14：取消左侧菜单栏，首页成为唯一枢纽（已移除 Nav）。
 
         overlay = new PlayerOverlay(this);
@@ -386,6 +419,92 @@ public class MainActivity extends Activity {
         installImeWatcher();
     }
 
+    /** VOD-GATE：仅在总开关开启时调用。创建并挂载点播四页 + 独立播放器，实例与直播隔离。 */
+    private void buildVodUi() {
+        vodBrowse = new VodBrowseScreen(this);
+        vodDetail = new VodDetailScreen(this);
+        vodSources = new VodSourceScreen(this);
+        vodList = new VodListScreen(this);
+        addScreen(vodBrowse);
+        addScreen(vodDetail);
+        addScreen(vodSources);
+        addScreen(vodList);
+
+        // 点播独立 VideoView + HUD（不触碰直播状态机）
+        vodVideo = new VideoView(this);
+        vodVideo.setFocusable(false);
+        vodVideo.setFocusableInTouchMode(false);
+        FrameLayout.LayoutParams vvp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        vvp.gravity = Gravity.CENTER;
+        vodVideo.setLayoutParams(vvp);
+        vodVideo.setOnPreparedListener(new android.media.MediaPlayer.OnPreparedListener() {
+            public void onPrepared(android.media.MediaPlayer mp) { vodHud.invalidate(); }
+        });
+        vodVideo.setOnCompletionListener(new android.media.MediaPlayer.OnCompletionListener() {
+            public void onCompletion(android.media.MediaPlayer mp) {
+                toast("播放结束");
+                exitVodPlayer();
+            }
+        });
+        vodVideo.setOnErrorListener(new android.media.MediaPlayer.OnErrorListener() {
+            public boolean onError(android.media.MediaPlayer mp, int what, int extra) {
+                Diag.log("VOD 播放失败 what=" + what + " extra=" + extra
+                        + (vodStream == null ? "" : " host=" + hostOf(vodStream.url)));
+                toast("该线路无法播放（系统播放器不支持该流，后续 Media3 解决）· 试试其它线路");
+                exitVodPlayer();
+                return true;
+            }
+        });
+        root.addView(vodVideo);
+        vodVideo.setVisibility(View.GONE);
+
+        vodHud = new VodPlayerHud(this);
+        vodHud.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        vodHud.setVisibility(View.GONE);
+        root.addView(vodHud);
+        vodHud.setCb(new VodPlayerHud.Cb() {
+            public void togglePause() {
+                if (vodVideo.isPlaying()) vodVideo.pause(); else vodVideo.start();
+            }
+            public void seek(int deltaMs) {
+                int p = vodVideo.getCurrentPosition() + deltaMs;
+                if (p < 0) p = 0;
+                vodVideo.seekTo(p);
+            }
+            public void exit() { exitVodPlayer(); }
+            public boolean playing() { return vodVideo.isPlaying(); }
+            public int position() { return vodVideo.getCurrentPosition(); }
+            public int duration() { return vodVideo.getDuration(); }
+        });
+    }
+
+    /** VOD-GATE：点播功能是否真正激活（总开关开且组件已挂载）。 */
+    private boolean vodOn() {
+        return Prefs.vodEnabled() && vodBrowse != null && vodVideo != null;
+    }
+
+    /** VOD-GATE：供首页/设置判断点播总开关。 */
+    boolean vodEnabled() { return Prefs.vodEnabled(); }
+
+    /** VOD-GATE：开关切换后重建 Activity，使点播组件挂载/卸载与开关一致（彻底生效）。 */
+    void restartForVodToggle() {
+        toast(Prefs.vodEnabled() ? "点播已开启 · 正在重启生效" : "点播已关闭 · 正在重启生效");
+        // 若正在点播播放，先停掉独立播放器，避免重建前残留解码。
+        if (vodPlaying()) {
+            try { vodVideo.stopPlayback(); } catch (Throwable ignore) {}
+            vodVideo.setVisibility(View.GONE);
+            vodHud.setVisibility(View.GONE);
+        }
+        ui.postDelayed(new Runnable() {
+            public void run() {
+                if (isFinishing()) return;
+                recreate();
+            }
+        }, 600L);
+    }
+
     /**
      * V10.44：全局监听软键盘高度。系统 adjustResize 生效时窗口自身会缩小；
      * 若键盘以悬浮方式弹出（窗口未缩小），则把输入面板/设置面板整体上移，收起后恢复。
@@ -441,6 +560,9 @@ public class MainActivity extends Activity {
             case S_CH: return chScreen;
             case S_GUIDE: return guide;
             case S_SET: return settings;
+            case S_VOD: return vodOn() ? (vodPlayingDetail ? vodDetail : vodBrowse) : home;
+            case S_VOD_SRC: return vodOn() ? vodSources : home;
+            case S_VOD_LIST: return vodOn() ? vodList : home;
             default: return home;
         }
     }
@@ -465,6 +587,13 @@ public class MainActivity extends Activity {
         chScreen.setVisibility(s == S_CH ? View.VISIBLE : View.GONE);
         guide.setVisibility(s == S_GUIDE ? View.VISIBLE : View.GONE);
         settings.setVisibility(s == S_SET ? View.VISIBLE : View.GONE);
+        // VOD-GATE：总开关关闭时不引用点播组件（它们根本未创建）。
+        if (vodOn()) {
+            vodBrowse.setVisibility(s == S_VOD && !vodPlayingDetail ? View.VISIBLE : View.GONE);
+            vodDetail.setVisibility(s == S_VOD && vodPlayingDetail ? View.VISIBLE : View.GONE);
+            vodSources.setVisibility(s == S_VOD_SRC ? View.VISIBLE : View.GONE);
+            vodList.setVisibility(s == S_VOD_LIST ? View.VISIBLE : View.GONE);
+        }
         overlay.setVisibility(View.GONE);
 
         Screen v = screenView();
@@ -476,20 +605,310 @@ public class MainActivity extends Activity {
         }
         if (s == S_GUIDE) guide.onEnterScreen();
         if (s == S_SET) settings.onEnterScreen();
+        if (vodOn()) {
+            if (s == S_VOD && !vodPlayingDetail) vodBrowse.onEnter();
+            if (s == S_VOD_SRC) vodSources.onEnter();
+            if (s == S_VOD_LIST) vodList.requestFocus();
+        }
         v.requestFocus();
+    }
+
+    /** 首页「点播」入口：强制从发现页进入（复位详情标志）。VOD-GATE：关闭时忽略。 */
+    void enterVod() {
+        if (!vodOn()) { toast("点播功能未开启 · 设置 → 点播 → 开启后重启"); return; }
+        vodPlayingDetail = false;
+        showScreen(S_VOD);
+    }
+
+    /** 源管理页来源：从哪进就回哪（发现页 / 设置页）。 */
+    private int vodSrcFrom = S_VOD;
+
+    /** 发现页右上角 / 设置页「点播源管理」→ 独立源管理页。 */
+    void showVodSources() {
+        if (!vodOn() || playerMode || vodPlaying()) return;
+        vodSrcFrom = screen;   // 原路返回原则：记住进入前的页面
+        showScreen(S_VOD_SRC);
+    }
+
+    /** 源管理页返回：原路回到进入页；仅从发现页进入时才重载目录。 */
+    void backFromVodSources() {
+        if (!vodOn()) return;
+        boolean fromVod = vodSrcFrom == S_VOD;
+        if (fromVod) vodPlayingDetail = false;
+        showScreen(fromVod ? S_VOD : vodSrcFrom);
+        if (fromVod) vodBrowse.reload();
+        else if (vodSrcFrom == S_SET) settings.requestFocus();
+    }
+
+    /** VOD-P4：搜索/字幕共用 S_VOD_LIST，返回值来源：true=从详情页进（字幕），false=从发现页进（搜索）。 */
+    private boolean vodListFromDetail = false;
+
+    /** VOD-P4：发现页「搜索」→ 输入关键词 → 跨全部启用 addon 搜索。 */
+    void showVodSearch() {
+        if (!vodOn()) return;
+        promptInputNoLabel("搜索点播", "", "text", "搜索", new InputScreen.Cb() {
+            public void onDone(String text) {
+                if (text == null || text.trim().length() == 0) { toast("请输入关键词"); return; }
+                vodListFromDetail = false;
+                showScreen(S_VOD_LIST);
+                vodList.showSearch(text.trim());
+            }
+            public void onCancel() {}
+        });
+    }
+
+    /** VOD-P4：详情页「字幕」→ 跨全部启用 addon 取字幕轨道。 */
+    void showVodSubtitles(Vod.Item it) {
+        if (!vodOn()) return;
+        vodListFromDetail = true;
+        showScreen(S_VOD_LIST);
+        vodList.showSubtitles(it);
+    }
+
+    /** 字幕页选择完成 → 回详情页。 */
+    void backFromVodSubtitles() {
+        vodPlayingDetail = true;
+        showScreen(S_VOD);
+        if (vodDetail != null) vodDetail.requestFocus();
+    }
+
+    /** VOD-P4：源管理页的操作菜单（复用 ListSheet 半屏面板）。 */
+    void showVodSourceMenu(String[] labels, ListSheet.Cb cb) {
+        listSheet.show("源管理", labels, 0, cb);
+        listSheet.requestFocus();
     }
 
     /** 返回首页：焦点回到离开首页时的按钮（原路层级返回）。 */
     void goHome() {
         if (playerMode) { exitPlayer(); return; }
+        if (vodPlaying()) { exitVodPlayer(); return; }
+        // VOD-P2：离开点播域时复位详情页标志，下次进入默认落在发现页
+        if (screen == S_VOD) vodPlayingDetail = false;
         showScreen(S_HOME);
     }
 
     /** 首页按钮被选中时记住位置，供原路返回恢复。 */
     void rememberHomeFocus(int i) { Prefs.homeFocus(i); }
 
+    /* ==================== VOD-P2：点播导航与播放 ==================== */
+
+    /** 点播详情/发现页切换标志；true=当前显示详情页。 */
+    private boolean vodPlayingDetail = false;
+    /** 当前正在点播的条目/分集/线路，退出播放后回详情页用。 */
+    private Vod.Item vodItem = null;
+    private Vod.Video vodVideoItem = null;
+    private Vod.Stream vodStream = null;
+
+    /** 发现页确定 → 打开详情页。 */
+    void showVodDetail(Vod.Item it) {
+        if (!vodOn() || it == null) return;
+        vodPlayingDetail = true;
+        vodDetail.open(it);
+        // 强制重建显隐（showScreen 在同屏且已持焦时会提前返回）
+        vodBrowse.setVisibility(View.GONE);
+        vodDetail.setVisibility(View.VISIBLE);
+        vodDetail.requestFocus();
+    }
+
+    /** 详情页返回 → 发现页。 */
+    void backToVodBrowse() {
+        if (!vodOn()) return;
+        vodPlayingDetail = false;
+        vodBrowse.setVisibility(View.VISIBLE);
+        vodDetail.setVisibility(View.GONE);
+        vodBrowse.onEnter();
+        vodBrowse.requestFocus();
+    }
+
+    interface VodPlayCb { void onPick(Vod.Stream s); }
+
+    /** 线路选择：复用 ListSheet 半屏弹层。 */
+    void pickVodStream(final Vod.Item item, List<Vod.Stream> streams, Vod.Video v, final VodPlayCb cb) {
+        if (!vodOn()) return;
+        if (streams == null || streams.isEmpty()) { toast("该源暂无可用线路"); return; }
+        vodPendingStreams = streams;
+        String[] labels = new String[streams.size()];
+        for (int i = 0; i < streams.size(); i++) {
+            Vod.Stream s = streams.get(i);
+            String n = s.name.length() > 0 ? s.name : ("线路 " + (i + 1));
+            String origin = (s.providerId != null && s.providerId.length() > 0)
+                    ? s.providerId : (s.addonUrl != null && s.addonUrl.length() > 0
+                        ? hostOf(s.addonUrl) : "");
+            labels[i] = n + (origin.length() > 0 ? " · " + origin : "");
+        }
+        listSheet.show("选择播放线路", labels, 0, new ListSheet.Cb() {
+            public void onPick(int index) {
+                listSheet.close();
+                Vod.Stream chosen = null;
+                // pickVodStream 的 streams 通过字段传递（见下）
+                if (vodPendingStreams != null && index >= 0 && index < vodPendingStreams.size())
+                    chosen = vodPendingStreams.get(index);
+                if (chosen != null && cb != null) cb.onPick(chosen);
+            }
+            public void onCancel() { listSheet.close(); }
+        });
+    }
+
+    private List<Vod.Stream> vodPendingStreams = null;
+
+    private static String hostOf(String url) {
+        try {
+            String u = url.replaceFirst("^https?://", "");
+            int slash = u.indexOf('/');
+            return slash > 0 ? u.substring(0, slash) : u;
+        } catch (Throwable t) { return url; }
+    }
+
+    /** 真正起播：独立 VideoView + HUD，保存进度，不触碰直播播放器。 */
+    void playVodStream(final Vod.Item item, Vod.Video v, Vod.Stream s) {
+        if (!vodOn() || s == null || item == null) return;
+        if (s.url == null || s.url.length() == 0) {
+            // ytId/externalUrl 是协议保留字段，本阶段未接入 YouTube/外部播放器，提示而非崩溃
+            toast("该线路需要外部播放器（暂未支持）");
+            return;
+        }
+        vodItem = item;
+        vodVideoItem = v;
+        vodStream = s;
+        if (v != null && v.id.length() > 0) {
+            Vod.Progress pr = VodRepo.getProgress(item.id, v.id);
+            vodResumeMs = pr.positionMs;
+        } else {
+            vodResumeMs = 0;
+        }
+        screen = S_VOD;
+        home.setVisibility(View.GONE);
+        chScreen.setVisibility(View.GONE);
+        guide.setVisibility(View.GONE);
+        settings.setVisibility(View.GONE);
+        vodBrowse.setVisibility(View.GONE);
+        vodDetail.setVisibility(View.GONE);
+        overlay.setVisibility(View.GONE);
+        vodVideo.setVisibility(View.VISIBLE);
+        vodHud.setVisibility(View.VISIBLE);
+        String title = v != null && v.title.length() > 0 ? item.name + " · " + v.title : item.name;
+        vodHud.setInfo(title, s.name, v == null ? -1 : epIndex(item, v));
+        vodHud.requestFocus();
+        try {
+            final int resume = (int) vodResumeMs;
+            // listener 必须先于 setVideoURI 设置，避免 prepare 完成早于注册导致续播丢失
+            vodVideo.setOnPreparedListener(new android.media.MediaPlayer.OnPreparedListener() {
+                public void onPrepared(android.media.MediaPlayer mp) {
+                    Diag.log("VOD 起播成功 " + (vodStream == null ? "" : hostOf(vodStream.url))
+                            + " duration=" + mp.getDuration());
+                    if (resume > 0) vodVideo.seekTo(resume);
+                    vodHud.invalidate();
+                }
+            });
+            Uri uri = Uri.parse(s.url);
+            Map<String, String> hdr = parseHeaderMap(s.headers);
+            vodVideo.setVideoURI(uri, hdr);
+            vodVideo.start();
+        } catch (Throwable t) {
+            Diag.log("VOD 启动异常 " + t.getClass().getSimpleName());
+            toast("点播启动失败");
+            exitVodPlayer();
+        }
+    }
+
+    private long vodResumeMs = 0;
+
+    private static int epIndex(Vod.Item item, Vod.Video v) {
+        for (int i = 0; i < item.videos.size(); i++) if (item.videos.get(i) == v) return i;
+        return -1;
+    }
+
+    /** 退出播放：保存进度 → 回到详情页。 */
+    private void exitVodPlayer() {
+        if (vodItem != null && vodVideo != null) {
+            try {
+                long pos = vodVideo.getCurrentPosition();
+                long dur = vodVideo.getDuration();
+                String vid = vodVideoItem == null ? "" : vodVideoItem.id;
+                if (pos > 0 && dur > 0) {
+                    boolean watched = pos >= dur * 0.95f;
+                    VodRepo.saveProgress(vodItem.id, vid, watched ? 0 : pos, dur, watched);
+                }
+            } catch (Throwable ignore) {}
+        }
+        try { vodVideo.stopPlayback(); } catch (Throwable ignore) {}
+        vodVideo.setVisibility(View.GONE);
+        vodHud.setVisibility(View.GONE);
+        vodPlayingDetail = vodItem != null;
+        if (vodPlayingDetail) {
+            vodDetail.setVisibility(View.VISIBLE);
+            vodDetail.requestFocus();
+        } else {
+            showScreen(S_VOD);
+        }
+    }
+
+    /** 点播播放态下接管返回键。VOD-GATE：总开关关闭时恒为 false。 */
+    private boolean vodPlaying() {
+        return vodOn() && vodVideo.getVisibility() == View.VISIBLE;
+    }
+
     void toast(String s) {
         if (msg != null) msg.show(s);
+    }
+
+    /** --es vodplaytest 1：用 provider 线路直接起播，区分线路失效与 VideoView 能力问题。 */
+    private void vodPlaySelfTest() {
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    final List<Vod.Stream> ps = VodProviderService.resolveOne(
+                            VodRepo.PROVIDER_PV, "tt0111161", Vod.TYPE_MOVIE, null, null);
+                    Diag.log("[VOD-PLAYTEST] provider streams=" + ps.size());
+                    if (ps.isEmpty()) return;
+                    VodService.probeAndSort(ps);
+                    Vod.Stream pick = ps.get(0);
+                    Diag.log("[VOD-PLAYTEST] 选中 " + hostOf(pick.url));
+                    final Vod.Stream target = pick;
+                    final Vod.Item it = new Vod.Item();
+                    it.id = "tt0111161"; it.type = Vod.TYPE_MOVIE; it.name = "播放自检";
+                    ui.post(new Runnable() {
+                        public void run() { playVodStream(it, null, target); }
+                    });
+                } catch (Throwable t) {
+                    Diag.log("[VOD-PLAYTEST] 异常 " + t.getClass().getSimpleName());
+                }
+            }
+        }, "vod-playtest").start();
+    }
+
+    /** VOD-P3a：QuickJS 引擎加载冒烟。--es qjsselftest 1 触发，全程后台线程，不阻塞首屏。 */
+    private void vodJsSelfTest() {
+        VodJs.init(this);
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    Diag.log("[QJS-SELFTEST] 等待引擎初始化...");
+                    for (int i = 0; i < 100 && !VodJs.isReady(); i++) Thread.sleep(100);
+                    if (!VodJs.isReady()) {
+                        Diag.log("[QJS-SELFTEST] 引擎未就绪: " + VodJs.initError());
+                        return;
+                    }
+                    Diag.log("[QJS-SELFTEST] 引擎就绪 version=" + VodJs.version());
+                    String r = VodJs.eval("(1+1).toString()");
+                    Diag.log("[QJS-SELFTEST] evaluate(1+1) = " + r + "（预期 2）");
+                    String s = VodJs.eval("JSON.stringify({a:1,b:'x'})");
+                    Diag.log("[QJS-SELFTEST] evaluate(JSON) = " + s);
+                    // 冒烟：加载 bridge.js 并验证 console/fetch 桥接存在
+                    String bridge = VodJs.readBridgeAsset();
+                    String probe = VodJs.eval(bridge + "\ntypeof __vodFetch + ',' + typeof fetch + ',' + typeof atob");
+                    Diag.log("[QJS-SELFTEST] bridge probe = " + probe + "（预期 function,function,function）");
+                    String mock = VodJs.callProvider(
+                            "module.exports={getStreams:function(){return Promise.resolve("
+                                    + "[{url:'https://x.test/a.m3u8',name:'mock'}]);}};",
+                            "id", "movie", null, null);
+                    Diag.log("[QJS-SELFTEST] callProvider mock = " + mock);
+                    Diag.log("[QJS-SELFTEST] 完成 ✓");
+                } catch (Throwable t) {
+                    Diag.fail("[QJS-SELFTEST] 异常", t);
+                }
+            }
+        }, "vod-js-selftest").start();
     }
 
     /* ===== V10.31：User Agent 页内编辑支持 ===== */
@@ -2065,6 +2484,26 @@ public class MainActivity extends Activity {
             return super.dispatchKeyEvent(e);
         }
 
+        // VOD-GATE：点播域所有按键在点播内部闭环，绝不落入直播 handlePlayerKey。
+        // 直播专属功能（数字键换台、MENU→电视指南、左右键直播控件）不得被点播触发。
+        if (vodOn() && (vodPlaying() || screen == S_VOD || screen == S_VOD_SRC || screen == S_VOD_LIST)) {
+            // 数字键：直播换台，点播域一律吞掉
+            if (c >= KeyEvent.KEYCODE_0 && c <= KeyEvent.KEYCODE_9) return true;
+            // 弹层（线路选择 / 源管理菜单）优先
+            if (listSheet.getVisibility() == View.VISIBLE) {
+                listSheet.handleKey(c, e);
+                return true;
+            }
+            // 播放中：交给点播 HUD（快进/暂停/退出），不使用直播播放键逻辑
+            if (vodPlaying()) {
+                vodHud.handleKey(c, e);
+                return true;
+            }
+            // 浏览/详情/列表：交给当前点播 Screen（super 路由到持焦 View）
+            return super.dispatchKeyEvent(e);
+        }
+
+        // 直播数字键换台
         if (c >= KeyEvent.KEYCODE_0 && c <= KeyEvent.KEYCODE_9) {
             handleDigit(c - KeyEvent.KEYCODE_0);
             return true;
@@ -2081,6 +2520,22 @@ public class MainActivity extends Activity {
             inputScreen.handleKey(KeyEvent.KEYCODE_BACK, null);
             return true;
         }
+        // VOD-GATE：以下点播返回分支仅在点播功能开启时生效
+        if (vodOn() && screen == S_VOD_SRC && listSheet.getVisibility() == View.VISIBLE) {
+            listSheet.close();
+            vodSources.menuClosed();
+            return true;
+        }
+        if (screen == S_VOD_SRC) { backFromVodSources(); return true; }
+        if (screen == S_VOD_LIST) {
+            if (vodListFromDetail) backFromVodSubtitles();
+            else { vodPlayingDetail = false; showScreen(S_VOD); }   // 搜索页返回发现页
+            return true;
+        }
+        // VOD-P2：点播播放态返回 → 退出播放回详情页（先于直播 playerMode）
+        if (vodPlaying()) { exitVodPlayer(); return true; }
+        // VOD-P2：详情页返回 → 发现页
+        if (screen == S_VOD && vodPlayingDetail) { backToVodBrowse(); return true; }
         if (playerMode) {
             if (controlHudOpen) { closeControlHud(); return true; }
             if (channelSheetOpen) { closeChannelSheet(); return true; }

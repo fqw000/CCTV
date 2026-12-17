@@ -99,6 +99,11 @@ final class Prefs {
     static boolean epgAutoUpdate() { return sp.getBoolean("epg_auto_update", true); }
     static void epgAutoUpdate(boolean v) { sp.edit().putBoolean("epg_auto_update", v).apply(); }
 
+    /* VOD-GATE：点播是测试功能，总开关默认关闭。关闭时点播组件不初始化、不挂载、
+     * 不参与任何按键分发与首页入口，直播（含电视指南）完全独立运行。 */
+    static boolean vodEnabled() { return sp.getBoolean("vod_enabled", false); }
+    static void vodEnabled(boolean v) { sp.edit().putBoolean("vod_enabled", v).apply(); }
+
     /** 频道列表/播放器是否显示台标，默认开启。 */
     static boolean showLogo() { return sp.getBoolean("show_logo", true); }
     static void showLogo(boolean v) { sp.edit().putBoolean("show_logo", v).apply(); }

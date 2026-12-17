@@ -10,6 +10,8 @@ final class Icons {
     private Icons() {}
 
     static final int LIVE = 0, GUIDE = 1, HEART = 2, SLIDERS = 3, PLAY = 4, CHEVRON = 5;
+    // VOD-P2：点播入口图标（胶片卷）
+    static final int MOVIE = 39;
     // V10.29：设置系统语义图标（参考 UHF IPA 的左图标语言）
     static final int BACK = 6, FOLDER = 7, BOOK = 8, GEAR = 9, REFRESH = 10, PLUS = 11,
             TRASH = 12, CHECK = 13, INFO = 14, DOC = 15, DATABASE = 16, NETWORK = 17,
@@ -395,6 +397,19 @@ final class Icons {
             case SEARCH: {
                 c.drawCircle(cx - 2.4f * s, cy - 2.4f * s, 6.2f * s, st);
                 c.drawLine(cx + 2.3f * s, cy + 2.3f * s, cx + 8.4f * s, cy + 8.4f * s, st);
+                break;
+            }
+            case MOVIE: {
+                // 胶片卷：圆角矩形 + 两侧齿孔 + 中间竖线
+                R.set(cx - 9.5f * s, cy - 7 * s, cx + 9.5f * s, cy + 7 * s);
+                c.drawRoundRect(R, 2f * s, 2f * s, st);
+                c.drawLine(cx - 5.5f * s, cy - 7 * s, cx - 5.5f * s, cy + 7 * s, st);
+                c.drawLine(cx + 5.5f * s, cy - 7 * s, cx + 5.5f * s, cy + 7 * s, st);
+                for (int i = -1; i <= 1; i++) {
+                    float y = cy + i * 3.6f * s;
+                    c.drawLine(cx - 8.2f * s, y - 0.9f * s, cx - 6.6f * s, y - 0.9f * s, fi);
+                    c.drawLine(cx + 6.6f * s, y - 0.9f * s, cx + 8.2f * s, y - 0.9f * s, fi);
+                }
                 break;
             }
             default:

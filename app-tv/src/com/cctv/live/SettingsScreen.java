@@ -46,7 +46,9 @@ final class SettingsScreen extends Screen {
             A_VERSION = 19, A_CAT = 20, A_PL_REFRESH = 21,
             A_SPEED = 22, A_HIDE_DEAD = 23, A_SPEED_ENABLE = 24,   // V10.50：频道测速 / 隐藏失效频道
             A_AUTO_UPDATE = 25,  // V10.52：启动后自动静默更新
-            A_EPG_AUTO = 27;     // V10.58/T4：全局 EPG 自动更新开关
+            A_EPG_AUTO = 27,     // V10.58/T4：全局 EPG 自动更新开关
+            A_VOD_SRC = 28,      // VOD-P4：点播源管理入口
+            A_VOD_ENABLE = 29;   // VOD-GATE：点播功能总开关
     // V10.59：原 A_ABOUT=26 已取消。
 
     private final List<Item> items = new ArrayList<Item>();
@@ -261,6 +263,15 @@ final class SettingsScreen extends Screen {
         head("播放", Icons.PLAY);
         row("重新连接", "强制重建当前推流", ACTION, A_RECONNECT).icon = Icons.LINK;
 
+        head("点播（测试功能）", Icons.MOVIE);
+        row("点播功能", "开启需重启生效 · 关闭后点播代码完全不运行，直播独立", TOGGLE, A_VOD_ENABLE)
+                .icon = Icons.MOVIE;
+        // VOD-GATE：仅总开关开启时才显示点播源管理入口
+        if (Prefs.vodEnabled()) {
+            row("点播源管理", "Stremio 插件 / Provider 仓库 · 启用 / 停用 / 增删", VALUE, A_VOD_SRC)
+                    .icon = Icons.MOVIE;
+        }
+
         head("高级", Icons.SLIDERS);
         row("TMDB / 代理", "占位配置：API Key、TMDB 代理、raw 代理", VALUE, A_ADV)
                 .icon = Icons.KEY;
@@ -277,7 +288,7 @@ final class SettingsScreen extends Screen {
             if (it.kind != VALUE) continue;
             it.chevron = it.action == A_EPG_MANAGE || it.action == A_PL_MANAGE
                     || it.action == A_UA || it.action == A_ADV || it.action == A_CAT
-                    || it.action == A_SPEED;   // V10.58：频道测速右侧统一用 >
+                    || it.action == A_SPEED || it.action == A_VOD_SRC;   // V10.58：频道测速右侧统一用 >
         }
         // V10.48：约束焦点落在当前分组内，避免二级页返回后右栏无焦点高亮。
         if (mainGroup < 0) mainGroup = 0;
@@ -580,6 +591,7 @@ final class SettingsScreen extends Screen {
             case A_HIDE_DEAD: return Prefs.hideDead();
             case A_AUTO_UPDATE: return Prefs.autoUpdate();
             case A_EPG_AUTO: return Prefs.epgAutoUpdate();
+            case A_VOD_ENABLE: return Prefs.vodEnabled();
             default: return false;
         }
     }
@@ -2140,6 +2152,11 @@ final class SettingsScreen extends Screen {
                 if (Prefs.autoUpdate()) { act.scheduleSilentUpdate(2000L); act.scheduleHourlySilent(); }
                 else { act.cancelSilentUpdate(); act.cancelHourlySilent(); }
                 toast(Prefs.autoUpdate() ? "自动更新已开启 · 仅更新各列表允许的源" : "自动更新已关闭");
+                break;
+            case A_VOD_SRC: act.showVodSources(); break;
+            case A_VOD_ENABLE:
+                Prefs.vodEnabled(!Prefs.vodEnabled());
+                act.restartForVodToggle();
                 break;
             case A_VERSION: toast("CCTV Live V" + appVersion()); break;
             case A_EPG_AUTO:

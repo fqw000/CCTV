@@ -15,11 +15,23 @@ import android.view.KeyEvent;
  */
 final class HomeScreen extends Screen {
 
-    private static final int N = 5;
+    private static final int N_LIVE = 5;   // 点播关闭：纯直播首页
+    private static final int N_VOD = 6;    // 点播开启：多一个「点播」入口（索引4）
     private static final int FOCUS_PLAY = 1;
-    private static final int[] ICONS = {Icons.SEARCH, Icons.PLAY, Icons.LIVE, Icons.GUIDE, Icons.SLIDERS};
-    private static final String[] LABELS = {"搜索", "进入直播", "直播频道", "电视指南", "设置"};
-    private static final int[] TARGET = {-1, -1, MainActivity.S_CH, MainActivity.S_GUIDE, MainActivity.S_SET};
+    // VOD-GATE：点播入口仅开关开启时存在；关闭时索引4直接是「设置」，回到纯直播 5 按钮。
+    private static final int[] ICONS_ON = {Icons.SEARCH, Icons.PLAY, Icons.LIVE, Icons.GUIDE, Icons.MOVIE, Icons.SLIDERS};
+    private static final String[] LABELS_ON = {"搜索", "进入直播", "直播频道", "电视指南", "点播", "设置"};
+    private static final int[] ICONS_OFF = {Icons.SEARCH, Icons.PLAY, Icons.LIVE, Icons.GUIDE, Icons.SLIDERS};
+    private static final String[] LABELS_OFF = {"搜索", "进入直播", "直播频道", "电视指南", "设置"};
+    private static final int[] TARGET_ON = {-1, -1, MainActivity.S_CH, MainActivity.S_GUIDE,
+            MainActivity.S_VOD, MainActivity.S_SET};
+    private static final int[] TARGET_OFF = {-1, -1, MainActivity.S_CH, MainActivity.S_GUIDE, MainActivity.S_SET};
+
+    private boolean vodOn() { return act.vodEnabled(); }
+    private int n() { return vodOn() ? N_VOD : N_LIVE; }
+    private int[] icons() { return vodOn() ? ICONS_ON : ICONS_OFF; }
+    private String[] labels() { return vodOn() ? LABELS_ON : LABELS_OFF; }
+    private int[] target() { return vodOn() ? TARGET_ON : TARGET_OFF; }
 
     private int focus = FOCUS_PLAY;
     private Shader leftScrim, bottomScrim;
@@ -49,7 +61,7 @@ final class HomeScreen extends Screen {
 
     /** 从其它页返回时恢复离开首页时的焦点。 */
     void onEnter(int saved) {
-        focus = Math.max(0, Math.min(saved, N - 1));
+        focus = Math.max(0, Math.min(saved, n() - 1));
         invalidate();
     }
 
@@ -85,7 +97,7 @@ final class HomeScreen extends Screen {
         float cy = H - Ui.dpf(78);
         float cx0 = x0;
         boolean hasFocus = hasFocus();
-        for (int i = 0; i < N; i++) {
+        for (int i = 0; i < n(); i++) {
             float cx = cx0 + i * (r * 2 + gap) + r;
             boolean on = hasFocus && focus == i;
             if (on) {
@@ -96,8 +108,8 @@ final class HomeScreen extends Screen {
                 c.drawCircle(cx, cy, r, pCircleStroke);
             }
             int iconColor = on ? 0xFF0A0A0B : Ui.TEXT;
-            Icons.draw(c, ICONS[i], cx, cy, Ui.dpf(16), iconColor, 1.6f);
-            if (on) Ui.textCenter(c, LABELS[i], cx, cy + r + Ui.dpf(14), tLabel);
+            Icons.draw(c, icons()[i], cx, cy, Ui.dpf(16), iconColor, 1.6f);
+            if (on) Ui.textCenter(c, labels()[i], cx, cy + r + Ui.dpf(14), tLabel);
         }
         if (hasFocus) {
             float fx = cx0 + focus * (r * 2 + gap) + r;
@@ -159,9 +171,9 @@ final class HomeScreen extends Screen {
     public boolean handleKey(int keyCode, KeyEvent e) {
         switch (keyCode) {
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                focus = (focus - 1 + N) % N; act.rememberHomeFocus(focus); invalidate(); return true;
+                focus = (focus - 1 + n()) % n(); act.rememberHomeFocus(focus); invalidate(); return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                focus = (focus + 1) % N; act.rememberHomeFocus(focus); invalidate(); return true;
+                focus = (focus + 1) % n(); act.rememberHomeFocus(focus); invalidate(); return true;
             case KeyEvent.KEYCODE_DPAD_UP:
                 act.zapPublic(-1); invalidate(); return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
@@ -171,8 +183,10 @@ final class HomeScreen extends Screen {
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
                 act.rememberHomeFocus(focus);
                 if (focus == 0) { act.showChannelSearch(); return true; }
-                int t = TARGET[focus];
-                if (t == -1) act.enterPlayer(); else act.showScreen(t);
+                int t = target()[focus];
+                if (t == -1) act.enterPlayer();
+                else if (t == MainActivity.S_VOD) act.enterVod();
+                else act.showScreen(t);
                 return true;
             default:
                 return false;

@@ -41,6 +41,18 @@ IJK_JAR="$PROJ/libs/ijkplayer/java/ijkplayer-java.jar"
 KS_PASS="${KS_PASS:-cctv2026}"
 KEY_PASS="${KEY_PASS:-$KS_PASS}"
 
+# VOD-P3a：点播 QuickJS 引擎（条件接入——仅当拆解产物存在时纳入，main 分支无此目录不受影响）
+VOD_LIB="$PROJ/libs/quickjs"
+VOD_CP=""
+VOD_D8=""
+if [ -f "$VOD_LIB/java/quickjs-classes.jar" ]; then
+    for j in "$VOD_LIB"/java/*.jar; do
+        VOD_CP="$VOD_CP:$j"
+        VOD_D8="$VOD_D8 $j"
+    done
+    echo "点播 QuickJS 引擎已检测到：$VOD_D8"
+fi
+
 for f in "$BT/aapt2" "$BT/d8" "$BT/zipalign" "$BT/apksigner" "$AJAR" "$JH/bin/javac" "$IJK_JAR" "$PROJ/cctv.jks"; do
     if [ ! -f "$f" ]; then
         echo "缺少构建依赖：$f" >&2
@@ -78,7 +90,7 @@ find src gen -name '*.java' > build/sources.txt
 # 先保存完整输出并检查 javac 自己的退出码，失败必须终止构建。
 if ! javac -source 8 -target 8 \
     -bootclasspath "$AJAR" \
-    -classpath "$AJAR:$IJK_JAR" \
+    -classpath "$AJAR:$IJK_JAR$VOD_CP" \
     -d build/classes \
     @build/sources.txt > build/javac.log 2>&1; then
     echo "javac 编译失败，完整输出：" >&2
@@ -87,9 +99,10 @@ if ! javac -source 8 -target 8 \
 fi
 grep -vE "bootstrap class path|source value 8|target value 8" build/javac.log || true
 
-echo "[4/6] d8 生成 classes.dex（含 IjkPlayer Java 层）..."
+echo "[4/6] d8 生成 classes.dex（含 IjkPlayer Java 层 + 点播 QuickJS 引擎）..."
 find build/classes -name '*.class' > build/classes.txt
-"$BT/d8" --lib "$AJAR" --min-api 23 --output build/dex @build/classes.txt "$IJK_JAR"
+# shellcheck disable=SC2086
+"$BT/d8" --lib "$AJAR" --min-api 23 --output build/dex @build/classes.txt "$IJK_JAR" $VOD_D8
 
 echo "[5/6] 合并 classes.dex + native so 到 APK..."
 cp build/base.apk build/unsigned.apk
@@ -99,6 +112,22 @@ cp build/base.apk build/unsigned.apk
     lib/armeabi-v7a/libijkffmpeg.so \
     lib/armeabi-v7a/libijkplayer.so \
     lib/armeabi-v7a/libijksdl.so)
+# VOD-P3a：QuickJS native 库（按拆解脚本白名单的 ABI 目录打包）
+# 注意：必须保留 lib/<abi>/ 路径前缀（Android 只从该结构加载）。cd 到 VOD_LIB 根再 zip 相对路径，
+# 与 IJK 的打包方式一致；若 cd 到 ABI 子目录会导致 so 落到 APK 根且多名互相覆盖。
+if [ -d "$VOD_LIB/lib" ]; then
+    VOD_SO_LIST=""
+    for abi_dir in "$VOD_LIB"/lib/*/; do
+        [ -d "$abi_dir" ] || continue
+        abi="$(basename "$abi_dir")"
+        [ -f "$VOD_LIB/lib/$abi/libquickjs.so" ] && VOD_SO_LIST="$VOD_SO_LIST lib/$abi/libquickjs.so"
+    done
+    if [ -n "$VOD_SO_LIST" ]; then
+        # shellcheck disable=SC2086
+        (cd "$VOD_LIB" && zip -q "$PROJ/build/unsigned.apk" $VOD_SO_LIST)
+        echo "  打包 QuickJS so:$VOD_SO_LIST"
+    fi
+fi
 
 echo "[6/6] zipalign + apksigner 签名..."
 "$BT/zipalign" -f 4 build/unsigned.apk build/unsigned-aligned.apk
