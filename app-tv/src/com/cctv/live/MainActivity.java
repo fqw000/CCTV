@@ -2448,45 +2448,85 @@ public class MainActivity extends Activity {
     private boolean handleVodKey(int c, KeyEvent e) {
         if (vodPlayer == null) return false;
         int rep = e == null ? 0 : e.getRepeatCount();
+        int cur = overlay.vodFocus();
+        int itemCount = overlay.vodMoreOpen() ? PlayerOverlay.VOD_MORE.length : PlayerOverlay.VOD_MAIN.length;
         switch (c) {
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                vodPlayer.seekBy(rep > 0 ? -30000L : -10000L); return true;
+                overlay.vodFocus((cur - 1 + itemCount) % itemCount); return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                vodPlayer.seekBy(rep > 0 ? 30000L : 10000L); return true;
+                overlay.vodFocus((cur + 1) % itemCount); return true;
             case KeyEvent.KEYCODE_DPAD_UP:
-                overlay.vodFocus(overlay.vodFocus() - 1); return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                overlay.vodFocus(overlay.vodFocus() + 1); return true;
+                // 上下键：在图标行内也可移动（电视遥控器习惯），保持左右为主
+                overlay.vodFocus((cur + (c == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : itemCount - 1)) % itemCount);
+                return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
-                if (overlay.vodFocus() == 0) {
-                    boolean nowPlaying = vodPlayer.isPlaying();
-                    if (nowPlaying) vodPlayer.pause(); else vodPlayer.resume();
-                    overlay.setVodPaused(nowPlaying);
-                } else handleVodChip(overlay.vodFocus() - 1);
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                handleVodChip(overlay.vodMoreOpen()
+                        ? PlayerOverlay.VOD_MORE[cur].id : PlayerOverlay.VOD_MAIN[cur].id);
                 return true;
             case KeyEvent.KEYCODE_MENU:
-                handleVodChip(0); return true;
+                if (overlay.vodMoreOpen()) overlay.toggleVodMore(false);
+                else handleVodChip(3); // 菜单键快捷切倍速
+                return true;
             case KeyEvent.KEYCODE_BACK:
+                if (overlay.vodMoreOpen()) { overlay.toggleVodMore(false); return true; }
                 finish(); return true;
             default:
                 return false;
         }
     }
 
-    /** VOD chip：0=倍速 1=跳片头 2=跳片尾。 */
-    private void handleVodChip(int which) {
+    /** VOD 控件 id → 动作。核心能力真实现；内容类(字幕/音轨/来源/剧集)为阶段占位。 */
+    private void handleVodChip(int id) {
         if (vodPlayer == null) return;
-        if (which == 0) {
-            float[] speeds = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
-            float cur = vodPlayer.speed();
-            int idx = 2;
-            for (int i = 0; i < speeds.length; i++) if (Math.abs(speeds[i] - cur) < 0.01f) idx = i;
-            float next = speeds[(idx + 1) % speeds.length];
-            vodPlayer.setSpeed(next);
-            overlay.setVodSpeed(next);
-        } else if (which == 1) vodPlayer.skipToIntro();
-        else if (which == 2) vodPlayer.skipToOutro();
+        switch (id) {
+            case 0: { // 暂停/播放
+                boolean nowPlaying = vodPlayer.isPlaying();
+                if (nowPlaying) vodPlayer.pause(); else vodPlayer.resume();
+                overlay.setVodPaused(nowPlaying);
+                break;
+            }
+            case 1: vodPlayer.seekBy(-10000L); break;   // 快退10s
+            case 2: vodPlayer.seekBy(10000L); break;    // 快进10s
+            case 3: { // 播放速度
+                float[] speeds = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
+                float curSpeed = vodPlayer.speed();
+                int idx = 2;
+                for (int i = 0; i < speeds.length; i++) if (Math.abs(speeds[i] - curSpeed) < 0.01f) idx = i;
+                float next = speeds[(idx + 1) % speeds.length];
+                vodPlayer.setSpeed(next);
+                overlay.setVodSpeed(next);
+                break;
+            }
+            case 4: vodPlayer.skipToIntro(); break;    // 跳过片头
+            case 5: vodPlayer.skipToOutro(); break;    // 跳过片尾
+            case 6:  // 剧集
+            case 10: // 媒体信息
+            case 11: // 网络质量
+            case 12: // 字幕
+            case 13: // 音轨
+            case 14: // 来源
+            case 15: // 填充拉伸
+                toast(vodPlaceholder(id)); break;
+            case 7: overlay.toggleVodMore(true); break;  // 更多 → 展开折叠行
+            case 9: overlay.toggleVodMore(false); break; // 返回 → 收起折叠行
+            default: break;
+        }
+    }
+
+    private String vodPlaceholder(int id) {
+        switch (id) {
+            case 6: return "剧集列表 · 阶段2";
+            case 10: return "媒体信息 · 阶段3";
+            case 11: return "网络质量 · 阶段3";
+            case 12: return "字幕 · 阶段3";
+            case 13: return "音轨 · 阶段3";
+            case 14: return "线路来源 · 阶段1";
+            case 15: return "填充拉伸 · 阶段3";
+            default: return "后续阶段支持";
+        }
     }
 
     protected void onDestroy() {

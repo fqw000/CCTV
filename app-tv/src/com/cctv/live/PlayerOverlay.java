@@ -56,17 +56,48 @@ final class PlayerOverlay extends View {
     private final Paint tDiag = Ui.text(10.5f, 0x99FFFFFF, false);
     private final Paint tDiagErr = Ui.text(10.5f, 0xFFFF8A70, false);
     private final Paint tLogo = Ui.text(11f, 0xFF0A0A0B, true);
+    private final Paint tOn = Ui.text(11f, 0xFF0A0A0B, true);   // 焦点高亮 chip 上的深色字
 
-    /* ===== VOD 模式（阶段0 POC）：复用本 overlay 的进度条与 chip 标签，不新建窗口 ===== */
+    /* ===== VOD 模式：复用本 overlay，进度条下方图标行（默认图标/焦点文字/次要折叠） ===== */
     private boolean vodMode = false;
     private String vodTitle = "";
     private long vodPosMs = 0, vodDurMs = 0;
     private float vodSpeed = 1f;
     private boolean vodPaused = false;
-    private int vodFocus = 0;   // 0=进度条 1=倍速 2=跳片头 3=跳片尾
-    float spL, spT, spR, spB;   // 倍速 chip 命中区
-    float inL, inT, inR, inB;   // 跳片头 chip 命中区
-    float outL, outT, outR, outB; // 跳片尾 chip 命中区
+    private int vodFocus = 0;         // 图标索引（0=第一项），-1=无焦点
+    private boolean vodMoreOpen = false;  // 次要功能折叠展开
+
+    /** VOD 控件项：id 用于回调，icon 默认显示，label 焦点时显示。 */
+    static final class VodItem {
+        final int id; final String icon; final String label;
+        VodItem(int id, String icon, String label) { this.id = id; this.icon = icon; this.label = label; }
+    }
+    // 主行（常规功能）
+    static final VodItem[] VOD_MAIN = {
+            new VodItem(0, "||", "暂停/播放"),
+            new VodItem(1, "<<", "快退10s"),
+            new VodItem(2, ">>", "快进10s"),
+            new VodItem(3, "1x", "播放速度"),
+            new VodItem(4, "|<", "跳过片头"),
+            new VodItem(5, "|>", "跳过片尾"),
+            new VodItem(6, "剧", "剧集"),
+            new VodItem(7, "多", "更多"),
+    };
+    // 折叠行（次要功能）
+    static final VodItem[] VOD_MORE = {
+            new VodItem(10, "i", "媒体信息"),
+            new VodItem(11, "网", "网络质量"),
+            new VodItem(12, "CC", "字幕"),
+            new VodItem(13, "音", "音轨"),
+            new VodItem(14, "源", "来源"),
+            new VodItem(15, "比", "填充拉伸"),
+            new VodItem(9, "<", "返回"),
+    };
+    // 命中区（按当前显示的项动态填充）
+    private final float[] vodHitL = new float[16], vodHitT = new float[16];
+    private final float[] vodHitR = new float[16], vodHitB = new float[16];
+    private final int[] vodHitId = new int[16];
+    private int vodHitCount = 0;
 
     void setVodMode(boolean on) { vodMode = on; invalidate(); }
     void setVodTitle(String t) { vodTitle = t == null ? "" : t; }
@@ -75,7 +106,9 @@ final class PlayerOverlay extends View {
     void setVodSpeed(float sp) { vodSpeed = sp; invalidate(); }
     void setVodPaused(boolean p) { vodPaused = p; invalidate(); }
     int vodFocus() { return vodFocus; }
-    void vodFocus(int f) { vodFocus = Math.max(0, Math.min(3, f)); invalidate(); }
+    void vodFocus(int f) { vodFocus = f; invalidate(); }
+    boolean vodMoreOpen() { return vodMoreOpen; }
+    void toggleVodMore(boolean open) { vodMoreOpen = open; vodFocus = 0; invalidate(); }
 
     PlayerOverlay(MainActivity a) {
         super(a);
@@ -181,27 +214,14 @@ final class PlayerOverlay extends View {
         c.drawText(t1 + "  /  " + t2 + (vodMode && vodPaused ? "  [已暂停]" : ""),
                 x, barY - Ui.dpf(9), tTime);
 
+        // VOD：进度条下方图标行（默认图标、焦点显文字、次要折叠）——Nuvio 风格。
+        if (vodMode) drawVodBar(c, x, barY + Ui.dpf(12), barW);
+
         float nextBottom;
         float titleBottom;
         if (vodMode) {
-            // VOD：进度条上方一行叠加「点播标识 + 倍速/跳片头/跳片尾」控件（新增，
-            // 不占用下方原有的 频道名/线路/清晰度 标签行）。
+            // VOD：进度条上方只显示影片名（原有信息标签行不受影响）。
             nextBottom = barY - Ui.dpf(24);
-            float vy = nextBottom - Ui.dpf(4);
-            float vx = chip(c, x, vy, "点播", pChipHi) + Ui.dpf(10);
-            spL = vx; spT = vy - Ui.dpf(8);
-            vx = chip(c, vx, vy, "倍速 " + vodSpeed + "x",
-                    vodFocus == 1 ? pChipHi : pChip) + Ui.dpf(6);
-            spR = vx - Ui.dpf(6); spB = vy + Ui.dpf(8);
-            inL = vx; inT = vy - Ui.dpf(8);
-            vx = chip(c, vx, vy, "跳片头", vodFocus == 2 ? pChipHi : pChip) + Ui.dpf(6);
-            inR = vx - Ui.dpf(6); inB = vy + Ui.dpf(8);
-            outL = vx; outT = vy - Ui.dpf(8);
-            vx = chip(c, vx, vy, "跳片尾", vodFocus == 3 ? pChipHi : pChip) + Ui.dpf(6);
-            outR = vx - Ui.dpf(6); outB = vy + Ui.dpf(8);
-            if (vodFocus == 0) { // 进度条焦点提示
-                Ui.rr(c, x, barY - Ui.dpf(2), x + barW, barY + Ui.dpf(5), Ui.dpf(1f), pChipHi);
-            }
             titleBottom = nextBottom - Ui.dpf(24);
             c.drawText(Ui.cut(vodTitle, tProg, W - Ui.dpf(56)), x, titleBottom, tProg);
         } else {
@@ -256,6 +276,43 @@ final class PlayerOverlay extends View {
         }
     }
 
+    /** 进度条下方图标行：默认显示 icon，焦点项显示 label；次要项折叠在"更多"里。 */
+    private void drawVodBar(Canvas c, float x, float y, float maxW) {
+        VodItem[] items = vodMoreOpen ? VOD_MORE : VOD_MAIN;
+        float cx = x;
+        // 焦点超过当前项数时收敛，避免越界
+        if (vodFocus >= items.length) vodFocus = items.length - 1;
+        for (int i = 0; i < items.length; i++) {
+            VodItem it = items[i];
+            boolean focused = i == vodFocus;
+            String txt = focused ? it.label : it.icon;
+            float w = focused ? tChip.measureText(txt) + Ui.dpf(18) : Ui.dpf(30);
+            // 超出右边界则换行（本行画不下时截断提示，TV 端 8 项通常够）
+            if (cx + w > x + maxW) break;
+            vodHitL[i] = cx; vodHitT[i] = y - Ui.dpf(11);
+            vodHitR[i] = cx + w; vodHitB[i] = y + Ui.dpf(11);
+            vodHitId[i] = it.id;
+            if (focused) {
+                Ui.rr(c, cx, y - Ui.dpf(11), cx + w, y + Ui.dpf(11), Ui.dpf(9), pChipHi);
+                c.drawText(txt, cx + Ui.dpf(9), y + Ui.dpf(4), tOn);
+            } else {
+                Ui.rr(c, cx, y - Ui.dpf(11), cx + w, y + Ui.dpf(11), Ui.dpf(9), pChip);
+                Ui.textCenter(c, txt, cx + w / 2f, y, tChip);
+            }
+            cx += w + Ui.dpf(5);
+        }
+        vodHitCount = vodMoreOpen ? VOD_MORE.length : VOD_MAIN.length;
+    }
+
+    /** 命中测试：返回 VodItem.id，未命中返回 -1。 */
+    int vodHitTest(float px, float py) {
+        for (int i = 0; i < vodHitCount; i++) {
+            if (px >= vodHitL[i] && px <= vodHitR[i] && py >= vodHitT[i] && py <= vodHitB[i])
+                return vodHitId[i];
+        }
+        return -1;
+    }
+
     private static String vodFmt(long ms) {
         if (ms <= 0) return "0:00";
         long sec = ms / 1000L;
@@ -288,9 +345,8 @@ final class PlayerOverlay extends View {
         } else if (ady > TH) {
             cb.onKey(dy > 0 ? android.view.KeyEvent.KEYCODE_DPAD_DOWN : android.view.KeyEvent.KEYCODE_DPAD_UP);
         } else if (vodMode) {
-            if (x >= spL && x <= spR && y >= spT && y <= spB) cb.onVodChip(0);
-            else if (x >= inL && x <= inR && y >= inT && y <= inB) cb.onVodChip(1);
-            else if (x >= outL && x <= outR && y >= outT && y <= outB) cb.onVodChip(2);
+            int hit = vodHitTest(x, y);
+            if (hit >= 0) cb.onVodChip(hit);
             else if (System.currentTimeMillis() - touchT < 500) cb.onKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER);
         } else if (x >= qL && x <= qR && y >= qT && y <= qB) cb.onQualityClick();
         else if (x >= lineL && x <= lineR && y >= lineT && y <= lineB) cb.onLineClick();
