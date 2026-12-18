@@ -54,9 +54,10 @@ public class MainActivity extends Activity {
     private boolean switchingCore = false;
     /** V10.45：切换后短暂吞错窗口（毫秒），过滤旧内核 reset 时异步上报的伪错误。 */
     private long suppressPlayerErrorsUntil = 0L;
-    /** V10.38：当前第三方是否走直连 m3u8；直连失败的频道 key 记入 fallbackDirectKey，换台自然失效。 */
+    /** 当前第三方是否走直连 m3u8。 */
     private boolean thirdDirect = false;
-    private String fallbackDirectKey = null;
+    /** 用户决策 2026-12-18：所有直连线路均失败的频道 key，阻止无效重连；换台/切内核/手动选线路清空。 */
+    private String exhaustedKey = null;
     private HomeScreen home;
     private ChannelScreen chScreen;
     private GuideScreen guide;
@@ -667,6 +668,7 @@ public class MainActivity extends Activity {
         Prefs.lastKey(ch.key);
         playErr = 0;
         Diag.reset();
+        exhaustedKey = null;   // 用户主动换台：允许重新尝试该频道直连
         playCurrent();
     }
 
@@ -742,15 +744,29 @@ public class MainActivity extends Activity {
         String key = Channels.ALL.get(idx).key;
         Prefs.lastKey(key);
         streamKey = key;
-        // V10.40 内核分流（修正 V10.38 的错误方向）：
-        //   官方频道 → 本地代理 BK/H5E（解密在 Java 层），解码内核随用户选择（VideoView/IJK）。
-        //   第三方频道 → 系统 VideoView（底层 LibVLC）直连 m3u8，全格式+音频+时间戳/SAR
-        //                由 LibVLC 统一处理，不受内核选择影响。本机 IJK 缺 AC3/EAC3 解码器
-        //                且音频输出无声，不能当第三方内核。
+        // 线路分流（用户决策 2026-12-18）：
+        //   官方频道 → 本地代理 BK/H5E（专属线路业务，Java 层解密/取票），
+        //              失败回退 H5E、持续观看后再尝试切回 BK（官方专属机制）。
+        //   第三方频道 → 纯直连 m3u8（注入 m3u 自带 header），不走任何本地代理；
+        //              解码内核可选系统 VideoView / IJK / Media3，均为直连不改变线路。
         boolean custom = PlaylistRepo.custom(key);
-        String directUrl = custom ? PlaylistRepo.urlOf(key) : null;
-        boolean fallback = key.equals(fallbackDirectKey);   // 该频道直连失败过 → 走代理兜底
-        if (!fallback && custom && directUrl != null && directUrl.length() > 0) {
+        if (custom) {
+            // 第三方：纯直连，永不走本地代理（BK/H5E 是官方专属线路业务）。
+            // 所有直连线路已失败的频道：停在此处，不再重复起播（换台/切内核/手动选线路会清标记）。
+            if (key.equals(exhaustedKey)) {
+                thirdDirect = false;
+                Diag.fail("该频道所有直连线路均不可用：" + key, null);
+                if (playerMode) { overlay.show(); bumpOverlay(); }
+                return;
+            }
+            String directUrl = PlaylistRepo.urlOf(key);
+            if (directUrl == null || directUrl.length() == 0) {
+                thirdDirect = false;
+                Diag.fail("第三方频道无直连地址：" + key, null);
+                if (playerMode) overlay.show();
+                toast("该频道无可用直连地址");
+                return;
+            }
             thirdDirect = true;
             String hdr = PlaylistRepo.headersOf(key);
             int tc = activeCore(key);
@@ -760,8 +776,8 @@ public class MainActivity extends Activity {
             restartPlayer(Uri.parse(directUrl), key, hdr, true);
             PlayInfo.set("第三方直连 · " + coreName, "", false);
         } else {
+            // 官方：专属本地代理 BK/H5E（取票/H5E 降级/回切机制在 LiveProxy 内部）。
             thirdDirect = false;
-            // 官方频道走代理（按内核选解码）；第三方直连失败回退也走代理，但强制 VideoView。
             restartPlayer(Uri.parse(proxy.streamUrl(key, Prefs.quality())), key);
         }
         if (playerMode) {
@@ -815,7 +831,9 @@ public class MainActivity extends Activity {
                 boolean third = PlaylistRepo.custom(key);
                 int core = third ? Prefs.thirdCore() : Prefs.playerCore();
                 boolean useM3 = core == Prefs.CORE_MEDIA3 && media3 != null;
-                boolean useIjk = core == Prefs.CORE_IJK && soft != null && !third;
+                // 用户决策：第三方开放 IJK。IJK 已支持 header 注入 + analyzeduration/probesize
+                // 探测参数（V10.39），可承载第三方直连 m3u8；去除原 !third 限制。
+                boolean useIjk = core == Prefs.CORE_IJK && soft != null;
                 try {
                     if (useM3) {
                         video.setVisibility(View.GONE);
@@ -850,23 +868,29 @@ public class MainActivity extends Activity {
         ui.postDelayed(bufPoll, 500);
     }
 
-    /** V10.38：第三方直连失败 → 该频道回退本地代理 streamDirect，下次重连/换台不再直连。 */
+    /**
+     * 第三方直连失败处理（用户决策 2026-12-18）：
+     * 保留播放列表自带的同台多 URL 切换；全部失效后停在错误提示，
+     * 不再回退本地代理——BK/H5E 是官方专属线路业务，第三方走代理无意义。
+     */
     private void onDirectFailed() {
         if (!thirdDirect || streamKey == null) return;
         thirdDirect = false;
-        // V10.42：同台多线路 —— 先切下一条线路重试；全部失效才回退本地代理
         int cnt = PlaylistRepo.lineCount(streamKey);
         int cur = PlaylistRepo.lineSel(streamKey);
         if (cur + 1 < cnt) {
             PlaylistRepo.lineSel(streamKey, cur + 1);
-            fallbackDirectKey = null;
             Diag.step("第三方直连失败，切换线路 " + (cur + 2) + "/" + cnt + "：" + streamKey);
             toast("直连失败 · 切换线路 " + (cur + 2) + "/" + cnt);
+            // 调用方 onError 已安排 600ms 后 reconnect()，此处不重复调度；
+            // reconnect → playCurrent 会读取新的 lineSel 用下一条 URL 直连。
             return;
         }
-        fallbackDirectKey = streamKey;
-        Diag.step("第三方直连失败，回退本地代理：" + streamKey);
-        toast("第三方直连失败 · 已自动回退代理线路");
+        // 全部 URL 失效：明确错误提示，不回退代理；标记该频道阻止 onError 的无效重连循环。
+        exhaustedKey = streamKey;
+        Diag.fail("第三方直连全部线路失败：" + streamKey, null);
+        if (playerMode) { overlay.show(); bumpOverlay(); }
+        toast("该频道所有直连线路均不可用");
     }
 
     /**
@@ -981,15 +1005,13 @@ public class MainActivity extends Activity {
     }
 
     /** V10.45：当前频道实际使用的内核（官方/第三方可不同，内核不可用自动降级系统）。
-     *  审计一致性修复：第三方 IJK 与 restartPlayer 的 !third 限制对齐——本机 IJK 缺
-     *  AC3/EAC3 解码且音频无声，不能承载第三方，故第三方 IJK 实际落系统内核，
-     *  展示/缓冲监控也按 SYSTEM 处理，杜绝"显示 IJK、实际 VideoView"的误导。 */
+     *  用户决策：第三方开放 IJK/Media3，与 restartPlayer 实际分流一致；仅内核对象
+     *  不存在时降级系统。 */
     int activeCore(String key) {
         if (key == null) return Prefs.playerCore();
-        boolean third = PlaylistRepo.custom(key);
-        int c = third ? Prefs.thirdCore() : Prefs.playerCore();
+        int c = PlaylistRepo.custom(key) ? Prefs.thirdCore() : Prefs.playerCore();
         if (c == Prefs.CORE_MEDIA3 && media3 == null) return Prefs.CORE_SYSTEM;
-        if (c == Prefs.CORE_IJK && (soft == null || third)) return Prefs.CORE_SYSTEM;
+        if (c == Prefs.CORE_IJK && soft == null) return Prefs.CORE_SYSTEM;
         return c;
     }
 
@@ -1033,11 +1055,8 @@ public class MainActivity extends Activity {
         if (third) Prefs.thirdCore(core);
         else { Prefs.playerCore(core); softMode = (core == Prefs.CORE_IJK) && soft != null; }
         Diag.bytes = 0;              // M2：切内核后重新累计推流字节，避免残留旧值误导诊断
-        fallbackDirectKey = null;    // 切内核后重新尝试最优线路
-        // 第三方 IJK 不受支持（!third 限制），明确提示实际降级，避免"显示 IJK 实际 VideoView"误导。
-        boolean degraded = third && core == Prefs.CORE_IJK;
-        toast(degraded ? "第三方不支持 IJK（缺音频解码）· 实际使用系统内核"
-                : "已切换" + (third ? "第三方" : "官方") + "内核 → " + coreName(core));
+        exhaustedKey = null;         // 切内核后重新尝试该频道直连
+        toast("已切换" + (third ? "第三方" : "官方") + "内核 → " + coreName(core));
         ui.postDelayed(new Runnable() {
             public void run() {
                 switchingCore = false;
@@ -1342,7 +1361,7 @@ public class MainActivity extends Activity {
             public void onPick(int index) {
                 closeListSheet();
                 PlaylistRepo.lineSel(key, index);
-                fallbackDirectKey = null;
+                exhaustedKey = null;
                 toast("线路 → " + (index + 1) + "/" + n);
                 reconnect();
             }
@@ -1475,8 +1494,14 @@ public class MainActivity extends Activity {
                     if (index < 0 || index >= picks.length) return;
                     try {
                         android.content.Intent it = new android.content.Intent(android.content.Intent.ACTION_VIEW);
-                        it.setDataAndType(Uri.parse(proxy == null ? devSrc
-                                : proxy.streamUrl(currentKey(), Prefs.quality())), "video/mp2t");
+                        // 第三方纯直连（不走代理），官方才用本地代理 TS。
+                        String ck = currentKey();
+                        boolean c = PlaylistRepo.custom(ck);
+                        String extUrl = devSrc != null ? devSrc
+                                : (c ? PlaylistRepo.urlOf(ck)
+                                     : (proxy == null ? null : proxy.streamUrl(ck, Prefs.quality())));
+                        if (extUrl == null || extUrl.length() == 0) { toast("该频道无可用地址"); return; }
+                        it.setDataAndType(Uri.parse(extUrl), c ? "video/*" : "video/mp2t");
                         it.setPackage(picks[index].activityInfo.packageName);
                         it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
                         startActivity(it);
@@ -1677,6 +1702,7 @@ public class MainActivity extends Activity {
         paused = false;
         playErr = 0;
         Diag.reset();
+        exhaustedKey = null;   // 用户主动换台：允许重新尝试直连
         playCurrent();
         bumpOverlay();
     }

@@ -51,6 +51,8 @@ final class PlaylistRepo {
 
     /** V10.59：分级缓存第一层——内存缓存（key=cacheKey(url)，value=序列化 JSON）。本地文件层为 SharedPreferences。 */
     private static final Map<String, String> MEM_CACHE = new HashMap<String, String>();
+    /** P0-2 修复：解析后的频道对象缓存，避免每次切列表都主线程重解析 6770 路 JSON（实测 Skipped 229 帧）。 */
+    private static final Map<String, List<Channels.Ch>> MEM_OBJ_CACHE = new HashMap<String, List<Channels.Ch>>();
     private static final Map<String, String> URLS = new HashMap<String, String>();
     private static final Map<String, String> HEADERS = new HashMap<String, String>();
     /** 每个频道的当前线路索引（同台多线路）。 */
@@ -792,6 +794,9 @@ final class PlaylistRepo {
     private static List<Channels.Ch> fromCache(String url) {
         if (url == null) return null;
         String key = cacheKey(url);
+        // P0-2：对象层命中直接返回，零 JSON 解析。applyTable 只读取频道并重编号，不就地修改源对象。
+        List<Channels.Ch> cachedObj = MEM_OBJ_CACHE.get(key);
+        if (cachedObj != null) return cachedObj;
         // V10.59：优先内存层；未命中再读本地文件层并回填内存。播放列表无 TTL。
         String s = MEM_CACHE.get(key);
         if (s == null && sp != null) {
@@ -816,7 +821,9 @@ final class PlaylistRepo {
                         o.optString("l"), o.optString("u"), o.optString("e"), true,
                         o.optString("cs", ""), o.optInt("cd", 0), urls));
             }
-            return out.isEmpty() ? null : out;
+            if (out.isEmpty()) return null;
+            MEM_OBJ_CACHE.put(key, out);   // P0-2：回填对象层，后续切列表零解析
+            return out;
         } catch (Throwable t) {
             return null;
         }
@@ -842,6 +849,8 @@ final class PlaylistRepo {
             }
             String json = a.toString();
             MEM_CACHE.put(cacheKey(url), json);   // V10.59：内存层
+            // P0-2：刷新后同步对象层，确保下次切列表用最新数据（防御性副本，避免上层改表影响缓存）。
+            MEM_OBJ_CACHE.put(cacheKey(url), new ArrayList<Channels.Ch>(list));
             if (sp != null) sp.edit().putString(cacheKey(url), json).apply();  // 本地文件层
             Sources.touchUpdate("pl", url);   // V10.54：记录上次成功更新时间
         } catch (Throwable ignore) {}
