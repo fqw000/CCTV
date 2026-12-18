@@ -18,6 +18,7 @@ final class PlayerOverlay extends View {
         void onQualityClick();
         void onLineClick();
         void onKey(int keyCode);
+        void onVodChip(int which);   // VOD: 0=倍速 1=跳片头 2=跳片尾
     }
     private float touchX, touchY, touchT;
 
@@ -55,6 +56,26 @@ final class PlayerOverlay extends View {
     private final Paint tDiag = Ui.text(10.5f, 0x99FFFFFF, false);
     private final Paint tDiagErr = Ui.text(10.5f, 0xFFFF8A70, false);
     private final Paint tLogo = Ui.text(11f, 0xFF0A0A0B, true);
+
+    /* ===== VOD 模式（阶段0 POC）：复用本 overlay 的进度条与 chip 标签，不新建窗口 ===== */
+    private boolean vodMode = false;
+    private String vodTitle = "";
+    private long vodPosMs = 0, vodDurMs = 0;
+    private float vodSpeed = 1f;
+    private boolean vodPaused = false;
+    private int vodFocus = 0;   // 0=进度条 1=倍速 2=跳片头 3=跳片尾
+    float spL, spT, spR, spB;   // 倍速 chip 命中区
+    float inL, inT, inR, inB;   // 跳片头 chip 命中区
+    float outL, outT, outR, outB; // 跳片尾 chip 命中区
+
+    void setVodMode(boolean on) { vodMode = on; invalidate(); }
+    void setVodTitle(String t) { vodTitle = t == null ? "" : t; }
+    boolean isVodMode() { return vodMode; }
+    void setVodProgress(long pos, long dur) { vodPosMs = pos; vodDurMs = dur; invalidate(); }
+    void setVodSpeed(float sp) { vodSpeed = sp; invalidate(); }
+    void setVodPaused(boolean p) { vodPaused = p; invalidate(); }
+    int vodFocus() { return vodFocus; }
+    void vodFocus(int f) { vodFocus = Math.max(0, Math.min(3, f)); invalidate(); }
 
     PlayerOverlay(MainActivity a) {
         super(a);
@@ -132,10 +153,19 @@ final class PlayerOverlay extends View {
         float barY = bottom - Ui.dpf(11) - Ui.dpf(16);
         float barW = W - Ui.dpf(56);
 
-        EpgRepo.Program p = a.currentProgram();
+        EpgRepo.Program p = vodMode ? null : a.currentProgram();
         float frac = 0f;
         String t1 = "--:--", t2 = "--:--";
-        if (p != null) {
+        if (vodMode) {
+            // VOD：进度条 = 影片播放进度（position/duration）
+            if (vodDurMs > 0) {
+                frac = (float) vodPosMs / vodDurMs;
+                if (frac < 0) frac = 0;
+                if (frac > 1) frac = 1;
+            }
+            t1 = vodFmt(vodPosMs);
+            t2 = vodFmt(vodDurMs);
+        } else if (p != null) {
             long n = System.currentTimeMillis() / 1000L;
             frac = (n - p.start) / (float) Math.max(1, p.end - p.start);
             if (frac < 0) frac = 0;
@@ -148,38 +178,66 @@ final class PlayerOverlay extends View {
             Ui.rr(c, x, barY, x + barW * frac, barY + Ui.dpf(3), Ui.dpf(1.5f), pFill);
             c.drawCircle(x + barW * frac, barY + Ui.dpf(1.5f), Ui.dpf(4), pKnob);
         }
-        c.drawText(t1 + "  —  " + t2, x, barY - Ui.dpf(9), tTime);
+        c.drawText(t1 + "  /  " + t2 + (vodMode && vodPaused ? "  [已暂停]" : ""),
+                x, barY - Ui.dpf(9), tTime);
 
-        // V10.28：当前节目与接下来信息间距参考首页，紧凑排布
-        String next = a.nextLine(ch.key);
-        float nextBottom = barY - Ui.dpf(24);
-        c.drawText(Ui.cut(next, tNext, W - Ui.dpf(56)), x, nextBottom, tNext);
-
-        String title = p == null ? (a.isBuffering() ? "正在连接…" : "精彩节目") : p.title;
-        float titleBottom = nextBottom - Ui.dpf(24);
-        c.drawText(Ui.cut(title, tProg, W - Ui.dpf(56)), x, titleBottom, tProg);
+        float nextBottom;
+        float titleBottom;
+        if (vodMode) {
+            // VOD：进度条上方只显示影片名 + 倍速提示，不显示 EPG 的"接下来"
+            nextBottom = barY - Ui.dpf(24);
+            c.drawText("点播 · " + (vodSpeed == 1f ? "正常速度" : vodSpeed + "x"),
+                    x, nextBottom, tNext);
+            titleBottom = nextBottom - Ui.dpf(24);
+            c.drawText(Ui.cut(vodTitle, tProg, W - Ui.dpf(56)), x, titleBottom, tProg);
+        } else {
+            String next = a.nextLine(ch.key);
+            nextBottom = barY - Ui.dpf(24);
+            c.drawText(Ui.cut(next, tNext, W - Ui.dpf(56)), x, nextBottom, tNext);
+            String title = p == null ? (a.isBuffering() ? "正在连接…" : "精彩节目") : p.title;
+            titleBottom = nextBottom - Ui.dpf(24);
+            c.drawText(Ui.cut(title, tProg, W - Ui.dpf(56)), x, titleBottom, tProg);
+        }
 
         // V10.28：取消频道名上方的台标/logo，只保留频道名 + 线路/清晰度标签
         float chanBottom = titleBottom - Ui.dpf(30);
         float chanX = x;
-        c.drawText(ch.name, chanX, chanBottom, tChan);
+        String nameTxt = vodMode ? "影片" : ch.name;
+        c.drawText(nameTxt, chanX, chanBottom, tChan);
         chL = chanX - Ui.dpf(3); chT = chanBottom - Ui.dpf(20);
-        chR = chanX + tChan.measureText(ch.name) + Ui.dpf(3); chB = chanBottom + Ui.dpf(5);
+        chR = chanX + tChan.measureText(nameTxt) + Ui.dpf(3); chB = chanBottom + Ui.dpf(5);
 
         float chipX = chR + Ui.dpf(10);
         float chipCy = chanBottom - Ui.dpf(4);
-        // 线路标签（命中区 lineL..lineB）
-        String lineTxt = (PlayInfo.line != null && PlayInfo.line.length() > 0) ? PlayInfo.line : "线路";
-        lineL = chipX; lineT = chipCy - Ui.dpf(8);
-        chipX = chip(c, chipX, chipCy, lineTxt, pChip) + Ui.dpf(6);
-        lineR = chipX - Ui.dpf(6); lineB = chipCy + Ui.dpf(8);
-        // 清晰度标签（真实档位优先；命中区 qL..qB）
-        String qual = (PlayInfo.quality != null && PlayInfo.quality.length() > 0)
-                ? PlayInfo.quality : a.qualityLabel();
-        qL = chipX; qT = chipCy - Ui.dpf(8);
-        chipX = chip(c, chipX, chipCy, qual, pChipHi) + Ui.dpf(6);
-        qR = chipX - Ui.dpf(6); qB = chipCy + Ui.dpf(8);
-        if (a.isBuffering()) chip(c, chipX + Ui.dpf(6), chipCy, "缓冲中", pChip);
+        if (vodMode) {
+            // VOD：同一行 chip 区放「倍速 / 跳片头 / 跳片尾」，与进度条同屏，不新开窗口。
+            spL = chipX; spT = chipCy - Ui.dpf(8);
+            chipX = chip(c, chipX, chipCy, "倍速 " + vodSpeed + "x",
+                    vodFocus == 1 ? pChipHi : pChip) + Ui.dpf(6);
+            spR = chipX - Ui.dpf(6); spB = chipCy + Ui.dpf(8);
+            inL = chipX; inT = chipCy - Ui.dpf(8);
+            chipX = chip(c, chipX, chipCy, "跳片头", vodFocus == 2 ? pChipHi : pChip) + Ui.dpf(6);
+            inR = chipX - Ui.dpf(6); inB = chipCy + Ui.dpf(8);
+            outL = chipX; outT = chipCy - Ui.dpf(8);
+            chipX = chip(c, chipX, chipCy, "跳片尾", vodFocus == 3 ? pChipHi : pChip) + Ui.dpf(6);
+            outR = chipX - Ui.dpf(6); outB = chipCy + Ui.dpf(8);
+            if (vodFocus == 0) { // 进度条焦点提示
+                Ui.rr(c, x, barY - Ui.dpf(2), x + barW, barY + Ui.dpf(5), Ui.dpf(1f), pChipHi);
+            }
+        } else {
+            // 线路标签（命中区 lineL..lineB）
+            String lineTxt = (PlayInfo.line != null && PlayInfo.line.length() > 0) ? PlayInfo.line : "线路";
+            lineL = chipX; lineT = chipCy - Ui.dpf(8);
+            chipX = chip(c, chipX, chipCy, lineTxt, pChip) + Ui.dpf(6);
+            lineR = chipX - Ui.dpf(6); lineB = chipCy + Ui.dpf(8);
+            // 清晰度标签（真实档位优先；命中区 qL..qB）
+            String qual = (PlayInfo.quality != null && PlayInfo.quality.length() > 0)
+                    ? PlayInfo.quality : a.qualityLabel();
+            qL = chipX; qT = chipCy - Ui.dpf(8);
+            chipX = chip(c, chipX, chipCy, qual, pChipHi) + Ui.dpf(6);
+            qR = chipX - Ui.dpf(6); qB = chipCy + Ui.dpf(8);
+            if (a.isBuffering()) chip(c, chipX + Ui.dpf(6), chipCy, "缓冲中", pChip);
+        }
 
         if (a.isBuffering()) {
             String s = "正在连接 " + ch.name + " …";
@@ -199,6 +257,12 @@ final class PlayerOverlay extends View {
             Ui.textCenter(c, Ui.cut(rec, tDiagErr, W - Ui.dpf(100)), W / 2f,
                     H / 2f + Ui.dpf(32), tDiagErr);
         }
+    }
+
+    private static String vodFmt(long ms) {
+        if (ms <= 0) return "0:00";
+        long sec = ms / 1000L;
+        return (sec / 60L) + ":" + String.format("%02d", sec % 60L);
     }
 
     private float chip(Canvas c, float x, float cy, String text, Paint bg) {
@@ -226,6 +290,11 @@ final class PlayerOverlay extends View {
             cb.onKey(dx > 0 ? android.view.KeyEvent.KEYCODE_DPAD_RIGHT : android.view.KeyEvent.KEYCODE_DPAD_LEFT);
         } else if (ady > TH) {
             cb.onKey(dy > 0 ? android.view.KeyEvent.KEYCODE_DPAD_DOWN : android.view.KeyEvent.KEYCODE_DPAD_UP);
+        } else if (vodMode) {
+            if (x >= spL && x <= spR && y >= spT && y <= spB) cb.onVodChip(0);
+            else if (x >= inL && x <= inR && y >= inT && y <= inB) cb.onVodChip(1);
+            else if (x >= outL && x <= outR && y >= outT && y <= outB) cb.onVodChip(2);
+            else if (System.currentTimeMillis() - touchT < 500) cb.onKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER);
         } else if (x >= qL && x <= qR && y >= qT && y <= qB) cb.onQualityClick();
         else if (x >= lineL && x <= lineR && y >= lineT && y <= lineB) cb.onLineClick();
         else if (x >= chL && x <= chR && y >= chT && y <= chB) cb.onChannelClick();

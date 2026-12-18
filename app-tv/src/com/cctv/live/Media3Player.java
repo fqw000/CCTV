@@ -93,6 +93,10 @@ final class Media3Player extends FrameLayout {
                 if (state == Player.STATE_BUFFERING) listener.onBuffering(true);
                 else if (state == Player.STATE_READY) {
                     listener.onBuffering(false);
+                    // VOD 识别数据：STATE_READY 时上报 duration（直播为 TIME_UNSET/负值，VOD 为固定正值）。
+                    // 独立于 onPrepared（onPrepared 只报一次且可能早于 duration 就绪）。
+                    long d = player.getDuration();
+                    Diag.step("Media3 READY duration=" + d + " (" + (d > 0 ? "VOD候选" : "直播/未定") + ")");
                     if (lastW <= 0 && player.getVideoSize() != null) {
                         VideoSize vs = player.getVideoSize();
                         lastW = vs.width;
@@ -282,6 +286,26 @@ final class Media3Player extends FrameLayout {
 
     long position() {
         return player == null ? 0 : player.getCurrentPosition();
+    }
+
+    /** VOD POC：时长。直播流可能返回 C.TIME_UNSET，调用方需判 <=0。 */
+    long duration() {
+        return player == null ? 0 : player.getDuration();
+    }
+
+    /** VOD POC：跳转（seek）。VOD 模式下由 PlaybackController 调用，不影响直播链路。 */
+    void seekTo(long ms) {
+        if (player != null && ms >= 0) player.seekTo(ms);
+    }
+
+    /** VOD POC：倍速。0.5x~2.0x 由 UI 层约束。 */
+    void setSpeed(float speed) {
+        if (player == null) return;
+        player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(speed));
+    }
+
+    float speed() {
+        return player == null ? 1f : player.getPlaybackParameters().speed;
     }
 
     String coreName() {

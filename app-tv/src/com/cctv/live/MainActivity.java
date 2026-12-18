@@ -96,6 +96,10 @@ public class MainActivity extends Activity {
     /** 调试入口：am start ... --es src <url> 时直接播放该地址（用于本地低码率测试流）。 */
     private String devSrc;
 
+    /** VOD 阶段0 POC：--es vodurl <url> 启动时进入点播调试模式（复用 PlayerOverlay，不改直播链路）。 */
+    private boolean vodMode = false;
+    private VodPlayer vodPlayer;
+
     private final Handler ui = new Handler();
     private long appStartAt = 0L;
 
@@ -168,13 +172,22 @@ public class MainActivity extends Activity {
 
         buildUi();
         showScreen(S_HOME);
-        startProxy();
+        // VOD 阶段0 POC：--es vodurl <url> 进入点播调试模式；直播链路完全不启动。
+        // 在 showScreen 之后进入，确保直播 overlay 已被隐藏、不被首页流程重新显示。
+        String vodUrl = getIntent() == null ? null : getIntent().getStringExtra("vodurl");
+        if (vodUrl != null && vodUrl.length() > 0) {
+            enterVodMode(vodUrl, getIntent().getStringExtra("vodname"));
+        }
+        if (!vodMode) {
+            // VOD POC：直播链路（代理/DNS预热/EPG/起播）完全不启动，避免抢占 VOD 的 surface 与资源。
+            startProxy();
+            ui.postDelayed(playWatchdog, 1500);
+            // V10.52：启动播放优先——缓存有效立即用缓存起播（不弹提示/不等待），缓存失效才请求列表。
+            bootstrapResources();
+        }
         ui.post(clockTick);
-        ui.postDelayed(playWatchdog, 1500);
         appStartAt = System.currentTimeMillis();
         Prefs.homeFocus(1);   // 新会话无历史：首页焦点回到「进入直播」（V10.43 首页 5 按钮：搜索在左）
-        // V10.52：启动播放优先——缓存有效立即用缓存起播（不弹提示/不等待），缓存失效才请求列表。
-        bootstrapResources();
     }
 
     private void buildUi() {
@@ -370,10 +383,12 @@ public class MainActivity extends Activity {
             public void onQualityClick() { openQualityPicker(); }
             public void onLineClick() { openLinePicker(); }
             public void onKey(int keyCode) {
-                if (playerMode) handlePlayerKey(keyCode, null);
+                if (vodMode) handleVodKey(keyCode, null);
+                else if (playerMode) handlePlayerKey(keyCode, null);
                 else if (listSheetOpen) listSheet.handleKey(keyCode, null);
                 else if (epgSheetOpen) epgSheet.handleKey(keyCode, null);
             }
+            public void onVodChip(int which) { handleVodChip(which); }
         });
 
         // V10.14：弹出面板放在最上层
@@ -925,6 +940,7 @@ public class MainActivity extends Activity {
      */
     private final Runnable playWatchdog = new Runnable() {
         public void run() {
+            if (vodMode) { ui.postDelayed(this, 1000); return; }   // VOD POC：不干扰点播模式
             try {
                 if (streamKey != null && !buffering && Diag.err != null && Diag.err.length() > 0) {
                     int coreNow = activeCore(currentKey());
@@ -2239,6 +2255,11 @@ public class MainActivity extends Activity {
         if (c == KeyEvent.KEYCODE_MENU && e.getRepeatCount() > 0) return true;
         maybeKeySound(c);
 
+        // VOD POC：点播模式独立按键路由，完全不进直播逻辑。
+        if (vodMode) {
+            if (handleVodKey(c, e)) return true;
+            return super.dispatchKeyEvent(e);
+        }
         if (c == KeyEvent.KEYCODE_BACK) return handleBack();
         // V10.29：输入面板可见时，导航键/确认键先交给表单移动焦点；
         // 表单不消费的键（文本、删除、输入法操作）才交给 EditText/系统输入法。
@@ -2383,9 +2404,94 @@ public class MainActivity extends Activity {
         }
     };
 
-    @Override
+    /* ============ VOD 阶段0 POC：点播调试模式（--es vodurl） ============ */
+
+    private void enterVodMode(String url, String name) {
+        vodMode = true;
+        // VOD 模式：停掉直播播放器与代理，隐藏直播页面；复用同一个 PlayerOverlay
+        // 显示进度条与倍速/跳片头/跳片尾 chip（不再新建 HUD 窗口）。
+        try { video.setVisibility(View.GONE); } catch (Throwable ignore) {}
+        if (soft != null) try { soft.setVisibility(View.GONE); } catch (Throwable ignore) {}
+        if (media3 != null) try { media3.setVisibility(View.GONE); } catch (Throwable ignore) {}
+        try { home.setVisibility(View.GONE); } catch (Throwable ignore) {}
+        try { chScreen.setVisibility(View.GONE); } catch (Throwable ignore) {}
+        try { guide.setVisibility(View.GONE); } catch (Throwable ignore) {}
+        try { settings.setVisibility(View.GONE); } catch (Throwable ignore) {}
+
+        vodPlayer = new VodPlayer(this);
+        vodPlayer.setListener(new VodPlayer.Listener() {
+            public void onPrepared(int w, int h) { Diag.step("VOD onPrepared " + w + "x" + h); }
+            public void onFirstFrame() { Diag.step("VOD 首帧上屏"); }
+            public void onProgress(long pos, long dur) { overlay.setVodProgress(pos, dur); }
+            public void onEnded() { toast("VOD 播放结束"); }
+            public void onError(String message) { Diag.fail(message, null); toast(message); }
+        });
+        String key = "vod_" + Integer.toHexString(url.hashCode());
+        vodPlayer.open(key, url, null);
+        // 播放器 View 必须 attach 到窗口才有 surface；加在 overlay 之下（index 0）。
+        android.view.View vv = vodPlayer.getView();
+        if (vv != null) {
+            root.addView(vv, 0, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        // 复用 PlayerOverlay：同一条进度条 + chip 标签区。
+        overlay.setVodMode(true);
+        overlay.setVodTitle(name == null || name.length() == 0 ? "VOD 点播" : name);
+        overlay.setVodSpeed(1f);
+        overlay.setVisibility(View.VISIBLE);   // 初始为 GONE，show() 不会改 visibility
+        overlay.show();
+        playerMode = false;   // 走独立的 handleVodKey，不进直播 handlePlayerKey
+        Diag.step("VOD POC 模式启动（复用 PlayerOverlay）：" + url);
+    }
+
+    /** VOD 模式按键：左右 seek、上下切焦点、确定暂停/切 chip、返回退出。 */
+    private boolean handleVodKey(int c, KeyEvent e) {
+        if (vodPlayer == null) return false;
+        int rep = e == null ? 0 : e.getRepeatCount();
+        switch (c) {
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                vodPlayer.seekBy(rep > 0 ? -30000L : -10000L); return true;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                vodPlayer.seekBy(rep > 0 ? 30000L : 10000L); return true;
+            case KeyEvent.KEYCODE_DPAD_UP:
+                overlay.vodFocus(overlay.vodFocus() - 1); return true;
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                overlay.vodFocus(overlay.vodFocus() + 1); return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+                if (overlay.vodFocus() == 0) {
+                    boolean nowPlaying = vodPlayer.isPlaying();
+                    if (nowPlaying) vodPlayer.pause(); else vodPlayer.resume();
+                    overlay.setVodPaused(nowPlaying);
+                } else handleVodChip(overlay.vodFocus() - 1);
+                return true;
+            case KeyEvent.KEYCODE_MENU:
+                handleVodChip(0); return true;
+            case KeyEvent.KEYCODE_BACK:
+                finish(); return true;
+            default:
+                return false;
+        }
+    }
+
+    /** VOD chip：0=倍速 1=跳片头 2=跳片尾。 */
+    private void handleVodChip(int which) {
+        if (vodPlayer == null) return;
+        if (which == 0) {
+            float[] speeds = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
+            float cur = vodPlayer.speed();
+            int idx = 2;
+            for (int i = 0; i < speeds.length; i++) if (Math.abs(speeds[i] - cur) < 0.01f) idx = i;
+            float next = speeds[(idx + 1) % speeds.length];
+            vodPlayer.setSpeed(next);
+            overlay.setVodSpeed(next);
+        } else if (which == 1) vodPlayer.skipToIntro();
+        else if (which == 2) vodPlayer.skipToOutro();
+    }
+
     protected void onDestroy() {
         super.onDestroy();
+        if (vodPlayer != null) { vodPlayer.close(); vodPlayer = null; }
         ui.removeCallbacksAndMessages(null);
         LiveProxy.setH5eNotice(null);
         hideUaInline();
