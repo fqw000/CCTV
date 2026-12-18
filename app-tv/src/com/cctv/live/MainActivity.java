@@ -2449,7 +2449,7 @@ public class MainActivity extends Activity {
         if (vodPlayer == null) return false;
         int rep = e == null ? 0 : e.getRepeatCount();
         int cur = overlay.vodFocus();
-        int itemCount = overlay.vodMoreOpen() ? PlayerOverlay.VOD_MORE.length : PlayerOverlay.VOD_MAIN.length;
+        int itemCount = overlay.vodItemCount();
         switch (c) {
             case KeyEvent.KEYCODE_DPAD_LEFT:
                 overlay.vodFocus((cur - 1 + itemCount) % itemCount); return true;
@@ -2463,8 +2463,7 @@ public class MainActivity extends Activity {
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                handleVodChip(overlay.vodMoreOpen()
-                        ? PlayerOverlay.VOD_MORE[cur].id : PlayerOverlay.VOD_MAIN[cur].id);
+                handleVodChip(overlay.vodFocusId());
                 return true;
             case KeyEvent.KEYCODE_MENU:
                 if (overlay.vodMoreOpen()) overlay.toggleVodMore(false);

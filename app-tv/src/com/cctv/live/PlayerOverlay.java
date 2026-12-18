@@ -57,6 +57,7 @@ final class PlayerOverlay extends View {
     private final Paint tDiagErr = Ui.text(10.5f, 0xFFFF8A70, false);
     private final Paint tLogo = Ui.text(11f, 0xFF0A0A0B, true);
     private final Paint tOn = Ui.text(11f, 0xFF0A0A0B, true);   // 焦点高亮 chip 上的深色字
+    private final Paint pVodFocus = Ui.fill(0xCCFF3800);        // VOD 焦点态：主题橙半透明背景
 
     /* ===== VOD 模式：复用本 overlay，进度条下方图标行（默认图标/焦点文字/次要折叠） ===== */
     private boolean vodMode = false;
@@ -67,31 +68,31 @@ final class PlayerOverlay extends View {
     private int vodFocus = 0;         // 图标索引（0=第一项），-1=无焦点
     private boolean vodMoreOpen = false;  // 次要功能折叠展开
 
-    /** VOD 控件项：id 用于回调，icon 默认显示，label 焦点时显示。 */
+    /** VOD 控件项：id 用于回调，iconRes=VectorDrawable 资源，label 焦点时显示。 */
     static final class VodItem {
-        final int id; final String icon; final String label;
-        VodItem(int id, String icon, String label) { this.id = id; this.icon = icon; this.label = label; }
+        final int id; final int iconRes; final String label;
+        VodItem(int id, int iconRes, String label) { this.id = id; this.iconRes = iconRes; this.label = label; }
     }
-    // 主行（常规功能）
+    // 主行（常规功能）—— 图标来源 NuvioMobile + Google Material Icons
     static final VodItem[] VOD_MAIN = {
-            new VodItem(0, "||", "暂停/播放"),
-            new VodItem(1, "<<", "快退10s"),
-            new VodItem(2, ">>", "快进10s"),
-            new VodItem(3, "1x", "播放速度"),
-            new VodItem(4, "|<", "跳过片头"),
-            new VodItem(5, "|>", "跳过片尾"),
-            new VodItem(6, "剧", "剧集"),
-            new VodItem(7, "多", "更多"),
+            new VodItem(0, R.drawable.ic_player_pause, "暂停/播放"),
+            new VodItem(1, R.drawable.ic_vod_replay10, "快退10s"),
+            new VodItem(2, R.drawable.ic_vod_forward10, "快进10s"),
+            new VodItem(3, R.drawable.ic_vod_speed, "播放速度"),
+            new VodItem(4, R.drawable.ic_vod_skip_prev, "跳过片头"),
+            new VodItem(5, R.drawable.ic_vod_skip_next, "跳过片尾"),
+            new VodItem(6, R.drawable.ic_player_episodes, "剧集"),
+            new VodItem(7, R.drawable.ic_vod_more, "更多"),
     };
     // 折叠行（次要功能）
     static final VodItem[] VOD_MORE = {
-            new VodItem(10, "i", "媒体信息"),
-            new VodItem(11, "网", "网络质量"),
-            new VodItem(12, "CC", "字幕"),
-            new VodItem(13, "音", "音轨"),
-            new VodItem(14, "源", "来源"),
-            new VodItem(15, "比", "填充拉伸"),
-            new VodItem(9, "<", "返回"),
+            new VodItem(10, R.drawable.ic_vod_info, "媒体信息"),
+            new VodItem(11, R.drawable.ic_vod_network, "网络质量"),
+            new VodItem(12, R.drawable.ic_player_subtitles, "字幕"),
+            new VodItem(13, R.drawable.ic_player_audio_filled, "音轨"),
+            new VodItem(14, R.drawable.ic_player_source, "来源"),
+            new VodItem(15, R.drawable.ic_player_aspect_ratio, "填充拉伸"),
+            new VodItem(9, R.drawable.ic_vod_replay10, "返回"),
     };
     // 命中区（按当前显示的项动态填充）
     private final float[] vodHitL = new float[16], vodHitT = new float[16];
@@ -108,11 +109,19 @@ final class PlayerOverlay extends View {
     int vodFocus() { return vodFocus; }
     void vodFocus(int f) { vodFocus = f; invalidate(); }
     boolean vodMoreOpen() { return vodMoreOpen; }
-    void toggleVodMore(boolean open) { vodMoreOpen = open; vodFocus = 0; invalidate(); }
+    /** 展开：焦点停在原"更多"位置（index7=延续第一项）；收起：焦点回到"更多"位置。 */
+    void toggleVodMore(boolean open) {
+        vodMoreOpen = open;
+        vodFocus = VOD_MAIN.length - 1;   // 7
+        invalidate();
+    }
+
+    private final VodIcons vodIcons;
 
     PlayerOverlay(MainActivity a) {
         super(a);
         setWillNotDraw(false);
+        vodIcons = new VodIcons(a);
     }
 
     void setCb(Cb c) { cb = c; }
@@ -215,7 +224,7 @@ final class PlayerOverlay extends View {
                 x, barY - Ui.dpf(9), tTime);
 
         // VOD：进度条下方图标行（默认图标、焦点显文字、次要折叠）——Nuvio 风格。
-        if (vodMode) drawVodBar(c, x, barY + Ui.dpf(12), barW);
+        if (vodMode) drawVodBar(c, x, barY + Ui.dpf(24), barW);
 
         float nextBottom;
         float titleBottom;
@@ -276,32 +285,63 @@ final class PlayerOverlay extends View {
         }
     }
 
-    /** 进度条下方图标行：默认显示 icon，焦点项显示 label；次要项折叠在"更多"里。 */
+    /** 进度条下方图标行：默认显示 VectorDrawable 图标，焦点项显示 label+图标。
+     *  点击"更多"后在同一行后面延续展开（收起时末尾是"更多">，展开后末尾是"返回"<），
+     *  不是换行、也不是覆盖。 */
     private void drawVodBar(Canvas c, float x, float y, float maxW) {
-        VodItem[] items = vodMoreOpen ? VOD_MORE : VOD_MAIN;
+        VodItem[] items = vodBarItems();
         float cx = x;
-        // 焦点超过当前项数时收敛，避免越界
-        if (vodFocus >= items.length) vodFocus = items.length - 1;
         for (int i = 0; i < items.length; i++) {
-            VodItem it = items[i];
-            boolean focused = i == vodFocus;
-            String txt = focused ? it.label : it.icon;
-            float w = focused ? tChip.measureText(txt) + Ui.dpf(18) : Ui.dpf(30);
-            // 超出右边界则换行（本行画不下时截断提示，TV 端 8 项通常够）
-            if (cx + w > x + maxW) break;
-            vodHitL[i] = cx; vodHitT[i] = y - Ui.dpf(11);
-            vodHitR[i] = cx + w; vodHitB[i] = y + Ui.dpf(11);
-            vodHitId[i] = it.id;
-            if (focused) {
-                Ui.rr(c, cx, y - Ui.dpf(11), cx + w, y + Ui.dpf(11), Ui.dpf(9), pChipHi);
-                c.drawText(txt, cx + Ui.dpf(9), y + Ui.dpf(4), tOn);
-            } else {
-                Ui.rr(c, cx, y - Ui.dpf(11), cx + w, y + Ui.dpf(11), Ui.dpf(9), pChip);
-                Ui.textCenter(c, txt, cx + w / 2f, y, tChip);
-            }
-            cx += w + Ui.dpf(5);
+            float w = drawVodItem(c, items[i], i, cx, y);
+            cx += w + Ui.dpf(6);
+            if (cx > x + maxW) break;   // 超出右边界截断
         }
-        vodHitCount = vodMoreOpen ? VOD_MORE.length : VOD_MAIN.length;
+        vodHitCount = items.length;
+        if (vodFocus >= items.length) vodFocus = items.length - 1;
+    }
+
+    /** 当前显示的图标项：收起=主行8项；展开=主行前7项 + 折叠行（"更多"位置被延续替换）。 */
+    private VodItem[] vodBarItems() {
+        if (!vodMoreOpen) return VOD_MAIN;
+        VodItem[] out = new VodItem[VOD_MAIN.length - 1 + VOD_MORE.length];
+        int k = 0;
+        for (int i = 0; i < VOD_MAIN.length - 1; i++) out[k++] = VOD_MAIN[i];
+        for (int i = 0; i < VOD_MORE.length; i++) out[k++] = VOD_MORE[i];
+        return out;
+    }
+
+    /** 绘制单个图标项，返回其宽度。 */
+    private float drawVodItem(Canvas c, VodItem it, int idx, float cx, float cy) {
+        boolean focused = idx == vodFocus;
+        float w = focused ? tChip.measureText(it.label) + Ui.dpf(34) : Ui.dpf(34);
+        float h = Ui.dpf(24);
+        vodHitL[idx] = cx; vodHitT[idx] = cy - h / 2;
+        vodHitR[idx] = cx + w; vodHitB[idx] = cy + h / 2;
+        vodHitId[idx] = it.id;
+        Ui.rr(c, cx, cy - h / 2, cx + w, cy + h / 2, Ui.dpf(8),
+                focused ? pVodFocus : pChip);
+        float iconSize = Ui.dpf(15);
+        float iconY = cy - iconSize / 2;
+        if (focused) {
+            // 焦点态：主题橙背景 + 白色图标/文字（Nuvio 白图标风格 + UHF 橙色焦点约定）。
+            vodIcons.draw(c, it.iconRes, cx + Ui.dpf(5), iconY,
+                    cx + Ui.dpf(5) + iconSize, iconY + iconSize, 0xFFFFFFFF, 255);
+            c.drawText(it.label, cx + Ui.dpf(23), cy + Ui.dpf(4), tNext);
+        } else {
+            vodIcons.draw(c, it.iconRes, cx + (w - iconSize) / 2, iconY,
+                    cx + (w + iconSize) / 2, iconY + iconSize, 0xFFFFFFFF, 255);
+        }
+        return w;
+    }
+
+    /** 当前焦点项总数。 */
+    int vodItemCount() { return vodBarItems().length; }
+
+    /** 当前焦点项 id，供 MainActivity 分发动作。 */
+    int vodFocusId() {
+        VodItem[] items = vodBarItems();
+        if (vodFocus < 0 || vodFocus >= items.length) return -1;
+        return items[vodFocus].id;
     }
 
     /** 命中测试：返回 VodItem.id，未命中返回 -1。 */
