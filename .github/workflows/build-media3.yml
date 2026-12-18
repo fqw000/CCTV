@@ -1,0 +1,85 @@
+name: Build Media3 TV APK
+
+# 仅服务 feat/media3-exoplayer 分支，与主线 build-apk.yml 完全隔离。
+# 主线走手写 build.sh（javac/d8/zip，无 Media3 依赖）；本分支含 AndroidX Media3 AAR，
+# 必须走 Gradle。两条工作流触发分支互不重叠，互不影响。
+
+on:
+  push:
+    branches: [feat/media3-exoplayer]
+  pull_request:
+    branches: [feat/media3-exoplayer]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # AGP 8.7.3 / Gradle 8.11.1 要求 Java 17
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # 项目 gradlew 硬编码沙箱路径 /opt/gradle-8.11.1，CI 上不可用；
+      # 用官方 Action 安装相同版本，直接调 gradle 命令。
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      # Gradle 工程声明 compileSdk 35 / buildTools 34.0.0（见 app/build.gradle）
+      - name: Install Android SDK packages
+        run: |
+          SDKROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          SDKM="$SDKROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKM" ]; then
+            SDKM=$(find "$SDKROOT/cmdline-tools" -maxdepth 3 -name sdkmanager -type f | sort -V | tail -1)
+          fi
+          echo "sdkmanager=$SDKM"
+          [ -n "$SDKM" ] && [ -x "$SDKM" ] || { echo "sdkmanager not found" >&2; exit 1; }
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" --install "platforms;android-35" "build-tools;34.0.0"
+          echo "ANDROID_SDK_ROOT=$SDKROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDKROOT" >> "$GITHUB_ENV"
+
+      - name: Build signed APK
+        working-directory: app-tv
+        env:
+          KS_PASS: ${{ secrets.KS_PASS || 'cctv2026' }}
+          KEY_PASS: ${{ secrets.KEY_PASS || secrets.KS_PASS || 'cctv2026' }}
+          KS_ALIAS: ${{ secrets.KS_ALIAS || 'cctv' }}
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK
+        working-directory: app-tv
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          [ -f "$APK" ] || { echo "APK not found" >&2; exit 1; }
+          "$ANDROID_SDK_ROOT/build-tools/34.0.0/apksigner" verify --print-certs "$APK"
+          echo "APK size: $(stat -c%s "$APK") bytes"
+
+      - name: Tag versioned artifact
+        id: ver
+        working-directory: app-tv
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          V=$("$ANDROID_SDK_ROOT/build-tools/34.0.0/aapt2" dump badging "$APK" | grep -o "versionName='[^']*'" | head -1 | cut -d"'" -f2)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          cp "$APK" "media3-v${V}.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cctv-live-media3-v${{ steps.ver.outputs.version }}
+          path: |
+            app-tv/app/build/outputs/apk/release/app-release.apk
+            app-tv/media3-v*.apk
+          if-no-files-found: error
