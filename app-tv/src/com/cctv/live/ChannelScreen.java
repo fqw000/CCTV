@@ -708,6 +708,8 @@ final class ChannelScreen extends Screen {
     private void toggleFavOf(Channels.Ch ch) {
         if (ch == null) return;
         int global = Channels.indexOf(ch.key);
+        // S6：indexOf 找不到返回 -1，越界保护。
+        if (global < 0 || global >= favs.length) return;
         favs = Prefs.toggleFav(favs, global);
         act.toast(favs[global] ? "已收藏 " + ch.name : "已取消收藏 " + ch.name);
     }

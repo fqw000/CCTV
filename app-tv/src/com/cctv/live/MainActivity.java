@@ -151,7 +151,11 @@ public class MainActivity extends Activity {
 
         String startKey = Prefs.lastKey();
         playing = Math.max(0, Math.min(Prefs.lastChannel(), Channels.ALL.size() - 1));
-        if (startKey != null && startKey.length() > 0) playing = Channels.indexOf(startKey);
+        // S6：indexOf 找不到返回 -1，需兜底，避免 startKey 失效时 playing=-1 越界。
+        if (startKey != null && startKey.length() > 0) {
+            int startIdx = Channels.indexOf(startKey);
+            if (startIdx >= 0) playing = startIdx;
+        }
         devSrc = getIntent() == null ? null : getIntent().getStringExtra("src");
         // V10.38：播放器内核（设置页可选）。--es soft 1 可强制 IJK 内核用于调试。
         softMode = Prefs.playerCore() == Prefs.CORE_IJK;
@@ -657,7 +661,9 @@ public class MainActivity extends Activity {
 
     void playChannel(Channels.Ch ch) {
         if (ch == null) return;
-        playing = Channels.indexOf(ch.key);
+        int chIdx = Channels.indexOf(ch.key);
+        if (chIdx < 0) return;   // S6：频道不在当前表，拒绝播放避免 playing=-1
+        playing = chIdx;
         Prefs.lastKey(ch.key);
         playErr = 0;
         Diag.reset();
@@ -675,7 +681,9 @@ public class MainActivity extends Activity {
             playReplayCustom(ch, startSec, endSec);
             return;
         }
-        playing = Channels.indexOf(ch.key);
+        int chIdx = Channels.indexOf(ch.key);
+        if (chIdx < 0) return;   // S6：频道不在当前表，拒绝播放避免 playing=-1
+        playing = chIdx;
         Prefs.lastKey(ch.key);
         playErr = 0;
         Diag.reset();
@@ -701,7 +709,9 @@ public class MainActivity extends Activity {
             toast("该源回看模板无法展开");
             return;
         }
-        playing = Channels.indexOf(ch.key);
+        int chIdx = Channels.indexOf(ch.key);
+        if (chIdx < 0) return;   // S6：频道不在当前表，拒绝播放避免 playing=-1
+        playing = chIdx;
         Prefs.lastKey(ch.key);
         playErr = 0;
         Diag.reset();

@@ -2089,13 +2089,18 @@ final class SettingsScreen extends Screen {
     }
 
     /** V10.58/T9：内置官方专属设置守卫——非内置官方生效列表时拒绝修改并提示。 */
+    /**
+     * 梳理 5.3 修复：原判断"当前生效播放列表是否内置"，导致自定义列表生效时
+     * 即使正在看内置官方频道也无法切内核/清晰度/线路。改为判断"当前频道是否官方"
+     * （与 PlaylistRepo.custom 的实际分流口径一致），消除 guard 维度错位。
+     */
     private boolean builtinOnlyGuard() {
-        Sources.Playlist p = Sources.currentPlaylist();
-        boolean builtin = p != null && p.url != null && p.url.startsWith("builtin:");
-        if (!builtin) {
-            toast("仅对内置官方频道生效，请使用内置官方频道（专属设置项）");
+        String key = act.currentKey();
+        boolean official = key != null && !PlaylistRepo.custom(key);
+        if (!official) {
+            toast("仅对内置官方频道生效，请切到官方频道后再设置");
         }
-        return builtin;
+        return official;
     }
 
     private void activate() {

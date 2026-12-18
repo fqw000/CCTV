@@ -166,14 +166,21 @@ final class Channels {
         ALL_GROUPS.add(CAT_INTL); ALL_GROUPS.add(CAT_WS);
     }
 
+    /**
+     * S6 修复：找不到返回 null（原返回首频道，导致 EPG 归属校验把"不存在频道"误判为首频道、
+     * 收藏/上次频道错误关联）。全部调用点（ownerOf/urlOf/custom/lineCount/XmltvEpgSource）均已判空。
+     */
     static Ch byKey(String key) {
+        if (key == null) return null;
         for (int i = 0; i < ALL.size(); i++) if (ALL.get(i).key.equals(key)) return ALL.get(i);
-        return ALL.isEmpty() ? null : ALL.get(0);
+        return null;
     }
 
+    /** S6 修复：找不到返回 -1（原返回 0，与调用方普遍的 idx>=0 检查语义矛盾）。 */
     static int indexOf(String key) {
+        if (key == null) return -1;
         for (int i = 0; i < ALL.size(); i++) if (ALL.get(i).key.equals(key)) return i;
-        return 0;
+        return -1;
     }
 
     static String nameOf(String key) {
