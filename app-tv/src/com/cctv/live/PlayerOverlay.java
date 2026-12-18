@@ -18,7 +18,8 @@ final class PlayerOverlay extends View {
         void onQualityClick();
         void onLineClick();
         void onKey(int keyCode);
-        void onVodChip(int which);   // VOD: 0=倍速 1=跳片头 2=跳片尾
+        void onVodChip(int which);   // VOD: 控件 id
+        void onVodCenter(int which); // VOD 中央三控件: 0=快退 1=播放暂停 2=快进
     }
     private float touchX, touchY, touchT;
 
@@ -73,27 +74,30 @@ final class PlayerOverlay extends View {
         final int id; final int iconRes; final String label;
         VodItem(int id, int iconRes, String label) { this.id = id; this.iconRes = iconRes; this.label = label; }
     }
-    // 主行（常规功能）—— 图标来源 NuvioMobile + Google Material Icons
+    // 主行（功能类）—— 播放/快退/快进已在中央三控件，这里只放功能入口（对齐 Nuvio 截图）
     static final VodItem[] VOD_MAIN = {
-            new VodItem(0, R.drawable.ic_player_pause, "暂停/播放"),
-            new VodItem(1, R.drawable.ic_vod_replay10, "快退10s"),
-            new VodItem(2, R.drawable.ic_vod_forward10, "快进10s"),
             new VodItem(3, R.drawable.ic_vod_speed, "播放速度"),
+            new VodItem(12, R.drawable.ic_player_subtitles, "字幕"),
+            new VodItem(13, R.drawable.ic_player_audio_filled, "音轨"),
+            new VodItem(14, R.drawable.ic_player_source, "来源"),
+            new VodItem(6, R.drawable.ic_player_episodes, "剧集"),
             new VodItem(4, R.drawable.ic_vod_skip_prev, "跳过片头"),
             new VodItem(5, R.drawable.ic_vod_skip_next, "跳过片尾"),
-            new VodItem(6, R.drawable.ic_player_episodes, "剧集"),
             new VodItem(7, R.drawable.ic_vod_more, "更多"),
     };
     // 折叠行（次要功能）
     static final VodItem[] VOD_MORE = {
             new VodItem(10, R.drawable.ic_vod_info, "媒体信息"),
             new VodItem(11, R.drawable.ic_vod_network, "网络质量"),
-            new VodItem(12, R.drawable.ic_player_subtitles, "字幕"),
-            new VodItem(13, R.drawable.ic_player_audio_filled, "音轨"),
-            new VodItem(14, R.drawable.ic_player_source, "来源"),
             new VodItem(15, R.drawable.ic_player_aspect_ratio, "填充拉伸"),
             new VodItem(9, R.drawable.ic_vod_replay10, "返回"),
     };
+    // 中央三控件（进度条上方居中）：快退10s / 播放暂停 / 快进10s —— 参考 Nuvio PlayerControls
+    int vodCenterFocus = -1;  // -1=无焦点 0=快退 1=播放暂停 2=快进
+    float cBackL, cBackT, cBackR, cBackB, cPlayL, cPlayT, cPlayR, cPlayB, cFwdL, cFwdT, cFwdR, cFwdB;
+    void vodCenterFocus(int f) { vodCenterFocus = f; invalidate(); }
+    int vodCenterFocus() { return vodCenterFocus; }
+
     // 命中区（按当前显示的项动态填充）
     private final float[] vodHitL = new float[16], vodHitT = new float[16];
     private final float[] vodHitR = new float[16], vodHitB = new float[16];
@@ -283,6 +287,53 @@ final class PlayerOverlay extends View {
             Ui.textCenter(c, Ui.cut(rec, tDiagErr, W - Ui.dpf(100)), W / 2f,
                     H / 2f + Ui.dpf(32), tDiagErr);
         }
+
+        // VOD：进度条上方居中的三大控件（快退/播放暂停/快进）
+        if (vodMode) drawVodCenter(c, W, H);
+    }
+
+    /** 中央三控件：快退10s / 播放暂停 / 快进10s，位于屏幕垂直中心偏下、进度条上方。 */
+    private void drawVodCenter(Canvas c, float W, float H) {
+        float cy = H * 0.5f + Ui.dpf(20);
+        float gap = Ui.dpf(90);          // 控件间距
+        float size = Ui.dpf(40);         // 图标尺寸（放大让 Replay10/Forward10 的数字"10"可辨）
+        float focusHalo = Ui.dpf(30);    // 焦点圈
+        int playIcon = vodPaused ? R.drawable.ic_player_play : R.drawable.ic_player_pause;
+        // 快退
+        cBackL = W / 2f - gap - size / 2; cBackR = cBackL + size;
+        cBackT = cy - size / 2; cBackB = cy + size / 2;
+        vodIcons.draw(c, R.drawable.ic_vod_replay10, cBackL, cBackT, cBackR, cBackB,
+                0xFFFFFFFF, 255);
+        // 播放/暂停（大号）
+        float playSize = Ui.dpf(40);
+        cPlayL = W / 2f - playSize / 2; cPlayR = cPlayL + playSize;
+        cPlayT = cy - playSize / 2; cPlayB = cy + playSize / 2;
+        Ui.rr(c, cPlayL - Ui.dpf(8), cPlayT - Ui.dpf(8),
+                cPlayR + Ui.dpf(8), cPlayB + Ui.dpf(8), Ui.dpf(40),
+                Ui.fill(0x44FFFFFF));
+        vodIcons.draw(c, playIcon, cPlayL, cPlayT, cPlayR, cPlayB, 0xFFFFFFFF, 255);
+        // 快进
+        cFwdL = W / 2f + gap - size / 2; cFwdR = cFwdL + size;
+        cFwdT = cy - size / 2; cFwdB = cy + size / 2;
+        vodIcons.draw(c, R.drawable.ic_vod_forward10, cFwdL, cFwdT, cFwdR, cFwdB,
+                0xFFFFFFFF, 255);
+        // 焦点圈（主题橙）
+        if (vodCenterFocus == 0) focusRing(c, cBackL, cBackT, cBackR, cBackB, focusHalo);
+        else if (vodCenterFocus == 1) focusRing(c, cPlayL, cPlayT, cPlayR, cPlayB, focusHalo);
+        else if (vodCenterFocus == 2) focusRing(c, cFwdL, cFwdT, cFwdR, cFwdB, focusHalo);
+    }
+
+    private void focusRing(Canvas c, float l, float t, float r, float b, float pad) {
+        Paint ring = Ui.stroke(Ui.ACCENT, Ui.dpf(2.5f));
+        c.drawCircle((l + r) / 2, (t + b) / 2, Math.max(r - l, b - t) / 2 + pad / 2, ring);
+    }
+
+    /** 中央三控件命中测试：0=快退 1=播放暂停 2=快进，-1=未命中。 */
+    int vodCenterHit(float px, float py) {
+        if (px >= cBackL && px <= cBackR && py >= cBackT && py <= cBackB) return 0;
+        if (px >= cPlayL && px <= cPlayR && py >= cPlayT && py <= cPlayB) return 1;
+        if (px >= cFwdL && px <= cFwdR && py >= cFwdT && py <= cFwdB) return 2;
+        return -1;
     }
 
     /** 进度条下方图标行：默认显示 VectorDrawable 图标，焦点项显示 label+图标。
@@ -385,9 +436,13 @@ final class PlayerOverlay extends View {
         } else if (ady > TH) {
             cb.onKey(dy > 0 ? android.view.KeyEvent.KEYCODE_DPAD_DOWN : android.view.KeyEvent.KEYCODE_DPAD_UP);
         } else if (vodMode) {
-            int hit = vodHitTest(x, y);
-            if (hit >= 0) cb.onVodChip(hit);
-            else if (System.currentTimeMillis() - touchT < 500) cb.onKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER);
+            int centerHit = vodCenterHit(x, y);
+            if (centerHit >= 0) cb.onVodCenter(centerHit);
+            else {
+                int hit = vodHitTest(x, y);
+                if (hit >= 0) cb.onVodChip(hit);
+                else if (System.currentTimeMillis() - touchT < 500) cb.onKey(android.view.KeyEvent.KEYCODE_DPAD_CENTER);
+            }
         } else if (x >= qL && x <= qR && y >= qT && y <= qB) cb.onQualityClick();
         else if (x >= lineL && x <= lineR && y >= lineT && y <= lineB) cb.onLineClick();
         else if (x >= chL && x <= chR && y >= chT && y <= chB) cb.onChannelClick();

@@ -389,6 +389,11 @@ public class MainActivity extends Activity {
                 else if (epgSheetOpen) epgSheet.handleKey(keyCode, null);
             }
             public void onVodChip(int which) { handleVodChip(which); }
+            public void onVodCenter(int which) {
+                if (which == 0) vodPlayer.seekBy(-10000L);
+                else if (which == 1) toggleVodPause();
+                else if (which == 2) vodPlayer.seekBy(10000L);
+            }
         });
 
         // V10.14：弹出面板放在最上层
@@ -2448,23 +2453,27 @@ public class MainActivity extends Activity {
     private boolean handleVodKey(int c, KeyEvent e) {
         if (vodPlayer == null) return false;
         int rep = e == null ? 0 : e.getRepeatCount();
-        int cur = overlay.vodFocus();
-        int itemCount = overlay.vodItemCount();
         switch (c) {
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                overlay.vodFocus((cur - 1 + itemCount) % itemCount); return true;
+                // 短按=后退一步(10s)；长按=快退(每 repeat 累加 30s)
+                vodPlayer.seekBy(rep > 0 ? -30000L : -10000L);
+                overlay.vodCenterFocus(0); return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                overlay.vodFocus((cur + 1) % itemCount); return true;
+                // 短按=前进一步(10s)；长按=快进(每 repeat 累加 30s)
+                vodPlayer.seekBy(rep > 0 ? 30000L : 10000L);
+                overlay.vodCenterFocus(2); return true;
             case KeyEvent.KEYCODE_DPAD_UP:
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                // 上下键：在图标行内也可移动（电视遥控器习惯），保持左右为主
-                overlay.vodFocus((cur + (c == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : itemCount - 1)) % itemCount);
-                return true;
+                // 上下键：切换底部图标行焦点
+                int cur = overlay.vodFocus();
+                int count = overlay.vodItemCount();
+                overlay.vodFocus((cur + (c == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : count - 1)) % count);
+                overlay.vodCenterFocus(-1); return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                handleVodChip(overlay.vodFocusId());
-                return true;
+                // 确定键：切换播放/暂停（不依赖焦点位置，符合电视遥控器直觉）
+                toggleVodPause(); return true;
             case KeyEvent.KEYCODE_MENU:
                 if (overlay.vodMoreOpen()) overlay.toggleVodMore(false);
                 else handleVodChip(3); // 菜单键快捷切倍速
@@ -2475,6 +2484,14 @@ public class MainActivity extends Activity {
             default:
                 return false;
         }
+    }
+
+    /** VOD 播放/暂停切换（真 pause，不重新拉流）。 */
+    private void toggleVodPause() {
+        if (vodPlayer == null) return;
+        boolean nowPlaying = vodPlayer.isPlaying();
+        if (nowPlaying) vodPlayer.pause(); else vodPlayer.resume();
+        overlay.setVodPaused(nowPlaying);
     }
 
     /** VOD 控件 id → 动作。核心能力真实现；内容类(字幕/音轨/来源/剧集)为阶段占位。 */
