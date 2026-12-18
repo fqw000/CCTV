@@ -223,8 +223,33 @@ final class ChannelScreen extends Screen {
         else removeCallbacks(marqueeTick);
     }
 
+    /** P0-2 ANR 防护：大列表下不全量同步 prefetch，可见窗口同步 + 其余分帧批量。 */
+    private int prefetchCursor = 0;
+    private final Runnable prefetchTick = new Runnable() {
+        public void run() {
+            int n = list.size();
+            int end = Math.min(n, prefetchCursor + 6);
+            for (int i = prefetchCursor; i < end; i++) {
+                try { EpgRepo.prefetch(list.get(i).key); } catch (Throwable ignore) {}
+            }
+            prefetchCursor = end;
+            if (prefetchCursor < n) postDelayed(this, 16L);
+        }
+    };
+
     void prefetchVisible() {
-        for (int i = 0; i < list.size(); i++) EpgRepo.prefetch(list.get(i).key);
+        removeCallbacks(prefetchTick);
+        int n = list.size();
+        if (n == 0) return;
+        // 同步：可见窗口（focusRow 前后各 3 行）
+        int lo = Math.max(0, offsetRow - 3);
+        int hi = Math.min(n, lo + 14);
+        for (int i = lo; i < hi; i++) {
+            try { EpgRepo.prefetch(list.get(i).key); } catch (Throwable ignore) {}
+        }
+        // 异步补齐
+        prefetchCursor = 0;
+        postDelayed(prefetchTick, 32L);
     }
 
     @Override

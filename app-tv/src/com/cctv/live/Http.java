@@ -44,6 +44,14 @@ final class Http {
     private Http() {}
 
     /**
+     * 单次响应体上限 12MB。目标机 MiTV4A 的 Dalvik 堆约 48MB，
+     * 旧实现完全信任 Content-Length（实测某第三方源回 66MB），ByteArrayOutputStream
+     * 扩容到 ~66MB 连续数组必触发 OOM。12MB 覆盖合法最大响应（XMLTV 7.7MB）并留余量。
+     * 超限抛 IOException → get0 的 catch 走 markBad 换节点重试，不会误当成功。
+     */
+    private static final long MAX_BODY = 12L * 1024 * 1024;
+
+    /**
      * 服务器回了非 2xx（或连不上/超时），但**不是**"播放器断开"。
      *
      * 单独一个类型很关键：LiveProxy 用 catch(IOException) 判断"播放器关掉了连接"，
@@ -530,8 +538,15 @@ final class Http {
     }
 
     static byte[] get(String urlStr, Map<String, String> headers, int timeoutMs) throws Exception {
+        return get(urlStr, headers, timeoutMs, MAX_BODY);
+    }
+
+    /** P0 OOM 防护：调用方可指定更小的响应上限（如 m3u8 只读 1MB、TS 分片 4MB）。 */
+    static byte[] get(String urlStr, Map<String, String> headers, int timeoutMs,
+                      final long maxBytes) throws Exception {
+        final long cap = maxBytes > 0 ? Math.min(maxBytes, MAX_BODY) : MAX_BODY;
         try {
-            return get0(urlStr, headers, timeoutMs);
+            return get0(urlStr, headers, timeoutMs, cap);
         } catch (HttpError e) {
             throw e;
         } catch (Exception e) {
@@ -543,6 +558,11 @@ final class Http {
     }
 
     private static byte[] get0(String urlStr, Map<String, String> headers, int timeoutMs) throws Exception {
+        return get0(urlStr, headers, timeoutMs, MAX_BODY);
+    }
+
+    private static byte[] get0(String urlStr, Map<String, String> headers, int timeoutMs,
+                               final long cap) throws Exception {
         String url = urlStr;
         for (int hop = 0; hop <= MAX_REDIRECT; hop++) {
             URL u = new URL(url);
@@ -634,14 +654,16 @@ final class Http {
 
                     String te = rh.get("transfer-encoding");
                     if (te != null && te.toLowerCase(Locale.US).contains("chunked")) {
-                        resp = readChunked(in);
+                        resp = readChunked(in, cap);
                     } else {
                         String cl = rh.get("content-length");
                         long len = -1;
                         if (cl != null) {
                             try { len = Long.parseLong(cl.trim()); } catch (Exception ignore) {}
                         }
-                        resp = len >= 0 ? readN(in, len) : readAll(in);
+                        // P0 OOM：Content-Length 超限直接拒绝，让 catch 走 markBad 换节点。
+                        if (len > cap) throw new IOException("响应体超限: " + len + "B > " + cap + "B");
+                        resp = len >= 0 ? readN(in, len, cap) : readAll(in, cap);
                     }
                     // V10.19：取票域名若落到错误的边缘，HTTP 200 也可能只回一个 "hello"。
                     // 旧代码把它交给 JSONObject 直接抛异常，整次取票结束，剩下的正确 IP 根本没机会试。
@@ -774,7 +796,9 @@ final class Http {
         return new String(bos.toByteArray(), "ISO-8859-1");
     }
 
-    private static byte[] readN(InputStream in, long len) throws IOException {
+    private static byte[] readN(InputStream in, long len, long cap) throws IOException {
+        // P0 OOM 防护：服务端声明的 Content-Length 不可信，超限直接拒绝（换节点重试）。
+        if (len > cap) throw new IOException("响应体超限: " + len + "B > " + cap + "B");
         ByteArrayOutputStream bos = new ByteArrayOutputStream((int) Math.min(len, 1 << 20));
         byte[] buf = new byte[16384];
         long left = len;
@@ -794,17 +818,23 @@ final class Http {
         return bos.toByteArray();
     }
 
-    private static byte[] readAll(InputStream in) throws IOException {
+    private static byte[] readAll(InputStream in, long cap) throws IOException {
         ByteArrayOutputStream bos = new ByteArrayOutputStream(65536);
         byte[] buf = new byte[16384];
         int n;
-        while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
+        long total = 0;
+        while ((n = in.read(buf)) != -1) {
+            total += n;
+            if (total > cap) throw new IOException("响应体超限: >" + cap + "B");
+            bos.write(buf, 0, n);
+        }
         return bos.toByteArray();
     }
 
     /** chunked 编码：每段 "长度(hex)\r\n数据\r\n"，长度 0 结束。 */
-    private static byte[] readChunked(InputStream in) throws IOException {
+    private static byte[] readChunked(InputStream in, long cap) throws IOException {
         ByteArrayOutputStream bos = new ByteArrayOutputStream(65536);
+        long total = 0;
         while (true) {
             String sz = readLine(in);
             if (sz == null) break;
@@ -821,7 +851,9 @@ final class Http {
                 }
                 break;
             }
-            byte[] part = readN(in, n);
+            total += n;
+            if (total > cap) throw new IOException("chunked 响应体超限: >" + cap + "B");
+            byte[] part = readN(in, n, cap);
             bos.write(part, 0, part.length);
             readLine(in);                          // 段尾 CRLF
         }

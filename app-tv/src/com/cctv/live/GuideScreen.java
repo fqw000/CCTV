@@ -91,8 +91,38 @@ final class GuideScreen extends Screen {
         windowStart = ((n - 20 * 60) / half) * half;
     }
 
+    /**
+     * P0-2 ANR 防护：大列表（实测 9578 路）下不能在主线程一次性 prefetch 全部频道
+     * （每次同步读 SharedPreferences + JSON 解析）。改为：可见窗口同步预取保证首屏，
+     * 其余分帧批量推进（每帧 6 条），让出主线程，避免输入派发超时。
+     */
+    private int prefetchCursor = 0;
+    private final Runnable prefetchTick = new Runnable() {
+        public void run() {
+            int n = Channels.ALL.size();
+            int end = Math.min(n, prefetchCursor + 6);
+            for (int i = prefetchCursor; i < end; i++) {
+                try { EpgRepo.prefetch(Channels.ALL.get(i).key); } catch (Throwable ignore) {}
+            }
+            prefetchCursor = end;
+            if (prefetchCursor < n) postDelayed(this, 16L);
+        }
+    };
+
     void prefetchAll() {
-        for (int i = 0; i < Channels.ALL.size(); i++) EpgRepo.prefetch(Channels.ALL.get(i).key);
+        removeCallbacks(prefetchTick);
+        int n = Channels.ALL.size();
+        if (n == 0) return;
+        // 同步：可见窗口（前后各 3 行），保证首屏有节目
+        int vis = rowsVisible() + 6;
+        int lo = Math.max(0, offsetRow - 3);
+        int hi = Math.min(n, lo + vis);
+        for (int i = lo; i < hi; i++) {
+            try { EpgRepo.prefetch(Channels.ALL.get(i).key); } catch (Throwable ignore) {}
+        }
+        // 异步：其余分帧补齐
+        prefetchCursor = 0;
+        postDelayed(prefetchTick, 32L);
     }
 
     @Override

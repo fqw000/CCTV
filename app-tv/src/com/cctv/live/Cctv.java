@@ -111,8 +111,14 @@ public final class Cctv {
      * （央视这几个入口 http/https 都通）。
      */
     public static byte[] httpGetBytes(String urlStr, java.util.Map<String, String> headers, int timeoutMs) throws Exception {
+        return httpGetBytes(urlStr, headers, timeoutMs, -1L);
+    }
+
+    /** P0 OOM 防护：maxBytes>0 时限制响应体上限（m3u8 1MB / TS 分片 8MB），超限换节点重试。 */
+    public static byte[] httpGetBytes(String urlStr, java.util.Map<String, String> headers,
+                                      int timeoutMs, long maxBytes) throws Exception {
         try {
-            return Http.get(urlStr, headers, timeoutMs);
+            return Http.get(urlStr, headers, timeoutMs, maxBytes);
         } catch (Exception e) {
             String msg = String.valueOf(e.getMessage());
             // DNS 都解析不出来，换 http 也没用，直接抛（省 4 秒）
@@ -120,7 +126,7 @@ public final class Cctv {
             if (urlStr.startsWith("https://") && !dnsFail) {
                 String alt = "http://" + urlStr.substring(8);
                 try {
-                    byte[] b = Http.get(alt, headers, timeoutMs);
+                    byte[] b = Http.get(alt, headers, timeoutMs, maxBytes);
                     Diag.log("HTTPS 失败(" + e.getClass().getSimpleName()
                             + ")，已降级明文 HTTP 成功 @" + hostOfUrl(alt));
                     return b;

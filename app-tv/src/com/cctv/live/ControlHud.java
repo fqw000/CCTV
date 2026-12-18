@@ -144,11 +144,17 @@ final class ControlHud extends Screen {
             close(); if (cb != null) cb.onBack(); return true;
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-            if (focus >= COLS) focus -= COLS;
+            // M1 修复：焦点越界。第二行（4~7）上移到第一行同列；进度条(8)上移到第二行首列。
+            if (focus == A_PROGRESS) focus = A_EXTERNAL;
+            else if (focus >= COLS) focus -= COLS;
             invalidate(); return true;
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-            if (focus < COLS * 2) focus += COLS;
+            // M1 修复：第一行（0~3）下移到第二行同列（clamp 到 7，杜绝 9/10/11 越界）；
+            // 第二行下移到进度条(8)。
+            if (focus == A_PROGRESS) { /* 已在底部，不动 */ }
+            else if (focus < COLS) focus = Math.min(focus + COLS, A_FRAME);
+            else focus = A_PROGRESS;
             invalidate(); return true;
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {

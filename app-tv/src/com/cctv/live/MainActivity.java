@@ -307,15 +307,29 @@ public class MainActivity extends Activity {
                     Diag.step(on ? "Media3 缓冲开始" : "Media3 缓冲结束");
                 }
                 public void onError(int code, String message) {
+                    // S1 修复：与系统/IJK 内核对齐——切内核/重连静默期吞掉旧内核伪错误，
+                    // 避免 native 竞态与"正在连接"死循环。
+                    if (switchingCore || System.currentTimeMillis() < suppressPlayerErrorsUntil) return;
                     buffering = false;
                     playErr++;
-                    Diag.fail("Media3 错误 " + code + "：" + message, null);
+                    Diag.fail("Media3 错误 " + code + "：" + message
+                            + "（第 " + playErr + " 次）", null);
                     overlay.invalidate();
-                    if (thirdDirect) onDirectFailed();
-                    playErr = 0;
-                    ui.postDelayed(new Runnable() {
-                        public void run() { if (!isFinishing()) reconnect(); }
-                    }, 700);
+                    if (thirdDirect) {
+                        onDirectFailed();
+                        playErr = 0;
+                        ui.postDelayed(new Runnable() {
+                            public void run() { if (!isFinishing()) reconnect(); }
+                        }, 600);
+                        return;
+                    }
+                    // 前两次静默重连，之后常驻错误层（与系统/IJK 同策略，杜绝重连风暴）
+                    bumpOverlay();
+                    if (playErr <= 2) {
+                        ui.postDelayed(new Runnable() {
+                            public void run() { if (!isFinishing()) reconnect(); }
+                        }, 3000);
+                    }
                 }
             });
             media3.setLayoutParams(new FrameLayout.LayoutParams(
@@ -956,12 +970,16 @@ public class MainActivity extends Activity {
         return core + (PlaylistRepo.custom(key) ? " · 代理回退" : " · 官方代理");
     }
 
-    /** V10.45：当前频道实际使用的内核（官方/第三方可不同，内核不可用自动降级系统）。 */
+    /** V10.45：当前频道实际使用的内核（官方/第三方可不同，内核不可用自动降级系统）。
+     *  审计一致性修复：第三方 IJK 与 restartPlayer 的 !third 限制对齐——本机 IJK 缺
+     *  AC3/EAC3 解码且音频无声，不能承载第三方，故第三方 IJK 实际落系统内核，
+     *  展示/缓冲监控也按 SYSTEM 处理，杜绝"显示 IJK、实际 VideoView"的误导。 */
     int activeCore(String key) {
         if (key == null) return Prefs.playerCore();
-        int c = PlaylistRepo.custom(key) ? Prefs.thirdCore() : Prefs.playerCore();
+        boolean third = PlaylistRepo.custom(key);
+        int c = third ? Prefs.thirdCore() : Prefs.playerCore();
         if (c == Prefs.CORE_MEDIA3 && media3 == null) return Prefs.CORE_SYSTEM;
-        if (c == Prefs.CORE_IJK && soft == null) return Prefs.CORE_SYSTEM;
+        if (c == Prefs.CORE_IJK && (soft == null || third)) return Prefs.CORE_SYSTEM;
         return c;
     }
 
@@ -986,11 +1004,15 @@ public class MainActivity extends Activity {
     /** media3 分支：第三方内核走同一串行化通道，避免与官方共用时的 native 竞态。 */
     void switchThirdCore(final int core) { switchCore(core, true); }
 
+    /** S2：静默期内的重复切换请求排队（只保留最后一次），避免按键丢失导致 UI 与内核脱节。 */
+    private int pendingCore = -1;
+    private boolean pendingThird = false;
+
     private void switchCore(final int core, final boolean third) {
         if (core != Prefs.CORE_SYSTEM && core != Prefs.CORE_IJK && core != Prefs.CORE_MEDIA3) return;
         if (core == Prefs.CORE_IJK && soft == null) { toast("IJK 内核不可用，保持系统内核"); return; }
         if (core == Prefs.CORE_MEDIA3 && media3 == null) { toast("Media3 内核不可用，保持系统内核"); return; }
-        if (switchingCore) return;   // 静默期内忽略重复切换
+        if (switchingCore) { pendingCore = core; pendingThird = third; return; }
         switchingCore = true;
         playerGen++;                 // 作废所有在途 restartPlayer 回调
         suppressPlayerErrorsUntil = System.currentTimeMillis() + 1200L;
@@ -1000,11 +1022,23 @@ public class MainActivity extends Activity {
         overlay.invalidate();
         if (third) Prefs.thirdCore(core);
         else { Prefs.playerCore(core); softMode = (core == Prefs.CORE_IJK) && soft != null; }
+        Diag.bytes = 0;              // M2：切内核后重新累计推流字节，避免残留旧值误导诊断
         fallbackDirectKey = null;    // 切内核后重新尝试最优线路
-        toast("已切换" + (third ? "第三方" : "官方") + "内核 → " + coreName(core));
+        // 第三方 IJK 不受支持（!third 限制），明确提示实际降级，避免"显示 IJK 实际 VideoView"误导。
+        boolean degraded = third && core == Prefs.CORE_IJK;
+        toast(degraded ? "第三方不支持 IJK（缺音频解码）· 实际使用系统内核"
+                : "已切换" + (third ? "第三方" : "官方") + "内核 → " + coreName(core));
         ui.postDelayed(new Runnable() {
             public void run() {
                 switchingCore = false;
+                // S2：执行静默期内排队的最后一次请求（若与当前目标相同则跳过）
+                int queued = pendingCore;
+                boolean queuedThird = pendingThird;
+                pendingCore = -1;
+                if (queued >= 0 && (queuedThird != third || queued != core)) {
+                    if (!isFinishing()) switchCore(queued, queuedThird);
+                    return;
+                }
                 if (!isFinishing()) playCurrent();
             }
         }, 400L);
@@ -1408,13 +1442,38 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** S11 修复：系统 createChooser 为触屏设计，TV 遥控器无法导航。改为应用内 ListSheet 选包。 */
     private void launchExternalPlayer() {
+        controlHudOpen = false;
+        if (controlHud != null) controlHud.setVisibility(View.GONE);
         try {
-            android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_VIEW);
-            intent.setDataAndType(Uri.parse(proxy == null ? devSrc : proxy.streamUrl(currentKey(), Prefs.quality())),
-                    "video/mp2t");
-            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(android.content.Intent.createChooser(intent, "选择外部播放器"));
+            android.content.Intent probe = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+            probe.setDataAndType(Uri.parse("http://127.0.0.1/live.ts"), "video/*");
+            java.util.List<android.content.pm.ResolveInfo> apps = getPackageManager()
+                    .queryIntentActivities(probe, 0);
+            if (apps == null || apps.isEmpty()) { toast("没有可用的外部播放器"); return; }
+            final android.content.pm.ResolveInfo[] picks =
+                    apps.toArray(new android.content.pm.ResolveInfo[apps.size()]);
+            String[] labels = new String[picks.length];
+            for (int i = 0; i < picks.length; i++) {
+                labels[i] = String.valueOf(picks[i].loadLabel(getPackageManager()));
+            }
+            listSheetOpen = true;
+            listSheet.show("选择外部播放器", labels, 0, new ListSheet.Cb() {
+                public void onPick(int index) {
+                    closeListSheet();
+                    if (index < 0 || index >= picks.length) return;
+                    try {
+                        android.content.Intent it = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                        it.setDataAndType(Uri.parse(proxy == null ? devSrc
+                                : proxy.streamUrl(currentKey(), Prefs.quality())), "video/mp2t");
+                        it.setPackage(picks[index].activityInfo.packageName);
+                        it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(it);
+                    } catch (Throwable t) { toast("外部播放器启动失败"); }
+                }
+                public void onCancel() { closeListSheet(); }
+            });
         } catch (Throwable t) {
             toast("没有可用的外部播放器");
         }
@@ -1694,6 +1753,11 @@ public class MainActivity extends Activity {
      * - 缓存失效：启动时才请求当前生效列表（过程条），拿到后立即定位可播，随后同样静默更新。
      */
     void bootstrapResources() {
+        // C2 修复：EPG gc 原先只在设置页手动触发， cctv_epg 随天数无限增长。
+        // 启动时后台清理一次 3 天前缓存，不阻塞起播。
+        new Thread(new Runnable() {
+            public void run() { EpgRepo.gc(); }
+        }, "epg-gc").start();
         // V10.58/T4：EPG 自动更新独立调度，与播放列表加载并行、不阻塞起播
         scheduleEpgAutoUpdate(3500L);
         // V10.59：持续打开满 1 小时分批静默更新所有第三方资源 + 测速

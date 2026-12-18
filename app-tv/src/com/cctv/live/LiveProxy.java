@@ -322,7 +322,8 @@ public final class LiveProxy {
                     int qm = lower.indexOf('?');
                     String pathOnly = qm > 0 ? lower.substring(0, qm) : lower;
                     if (pathOnly.endsWith(".ts")) {
-                        byte[] raw = Cctv.httpGetBytes(playUrl, h, 12000);
+                        // P0 OOM：TS 分片限 8MB，超限换节点而非整包读入撑爆 Dalvik 堆。
+                        byte[] raw = Cctv.httpGetBytes(playUrl, h, 12000, 8L << 20);
                         if (raw != null && raw.length > 0) {
                             out.write(raw); out.flush();
                             Diag.bytes += raw.length; Diag.segs++;
@@ -331,8 +332,11 @@ public final class LiveProxy {
                         Thread.sleep(1000L);
                         continue;
                     }
-                    String body = Cctv.httpGet(playUrl, h, 12000);
-                    if (body == null || body.indexOf("#EXTM3U") < 0) throw new Exception("不是有效的 m3u8");
+                    // P0 OOM：m3u8 清单限 1MB（正常几十 KB），杜绝把 66MB 超大响应当清单读入。
+                    byte[] m3u8 = Cctv.httpGetBytes(playUrl, h, 12000, 1L << 20);
+                    if (m3u8 == null || m3u8.length == 0) throw new Exception("m3u8 清单为空");
+                    String body = new String(m3u8, "UTF-8");
+                    if (body.indexOf("#EXTM3U") < 0) throw new Exception("不是有效的 m3u8");
                     if (body.indexOf("#EXT-X-STREAM-INF") >= 0) {
                         String[] lines = body.split("\\r?\\n");
                         for (int i = 0; i < lines.length - 1; i++) {
@@ -355,7 +359,8 @@ public final class LiveProxy {
                     for (String seg : segs) {
                         if (task.isCancelled()) return;
                         if (seg.equals(last)) continue;
-                        byte[] data = Cctv.httpGetBytes(seg, h, 12000);
+                        // P0 OOM：TS 分片限 8MB，超限跳过该分片而非 OOM。
+                        byte[] data = Cctv.httpGetBytes(seg, h, 12000, 8L << 20);
                         if (data == null || data.length == 0) continue;
                         out.write(data);
                         out.flush();

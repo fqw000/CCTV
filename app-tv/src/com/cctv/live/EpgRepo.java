@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 节目单（EPG）调度与缓存层。
@@ -48,8 +49,9 @@ final class EpgRepo {
     private static final ExecutorService POOL = Executors.newFixedThreadPool(3);
     private static final Handler UI = new Handler(Looper.getMainLooper());
 
-    private static final Map<String, List<Program>> CACHE = new HashMap<String, List<Program>>();
-    private static final Set<String> LOADING = new HashSet<String>();
+    // C1 修复：主线程(prefetch/绘制)与 POOL 工作线程并发读写，改用并发容器杜绝 HashMap/HashSet 竞态。
+    private static final Map<String, List<Program>> CACHE = new ConcurrentHashMap<String, List<Program>>();
+    private static final Set<String> LOADING = ConcurrentHashMap.newKeySet();
     private static Cb global;
     private static String day = "";
     private static SharedPreferences sp;
