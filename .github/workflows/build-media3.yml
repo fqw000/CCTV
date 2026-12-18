@@ -29,11 +29,12 @@ jobs:
           java-version: '17'
 
       # 项目 gradlew 硬编码沙箱路径 /opt/gradle-8.11.1，CI 上不可用；
-      # 用官方 Action 安装相同版本，直接调 gradle 命令。
-      - name: Set up Gradle 8.11.1
+      # 用官方 Action 安装 Gradle。版本取 8.13（本机已验证与 AGP 8.7.3 组合可构建）；
+      # 顶层 build.gradle 注释的 8.11.1 是历史值，无需与其一致。
+      - name: Set up Gradle 8.13
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11.1'
+          gradle-version: '8.13'
 
       # Gradle 工程声明 compileSdk 35 / buildTools 34.0.0（见 app/build.gradle）
       - name: Install Android SDK packages
@@ -46,16 +47,19 @@ jobs:
           echo "sdkmanager=$SDKM"
           [ -n "$SDKM" ] && [ -x "$SDKM" ] || { echo "sdkmanager not found" >&2; exit 1; }
           yes | "$SDKM" --licenses > /dev/null 2>&1 || true
-          "$SDKM" --install "platforms;android-35" "build-tools;34.0.0"
+          "$SDKM" --install "platforms;android-35" "build-tools;34.0.0" "build-tools;36.0.0"
           echo "ANDROID_SDK_ROOT=$SDKROOT" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$SDKROOT" >> "$GITHUB_ENV"
 
+      # 本机首次构建曾因 Maven Central / JitPack 的 TLS 握手与 read timeout 失败，
+      # 加大超时并强制 IPv4（Java 双栈在部分环境优先 IPv6 导致超时）。
       - name: Build signed APK
         working-directory: app-tv
         env:
           KS_PASS: ${{ secrets.KS_PASS || 'cctv2026' }}
           KEY_PASS: ${{ secrets.KEY_PASS || secrets.KS_PASS || 'cctv2026' }}
           KS_ALIAS: ${{ secrets.KS_ALIAS || 'cctv' }}
+          GRADLE_OPTS: "-Djava.net.preferIPv4Stack=true -Dorg.gradle.internal.http.connectionTimeout=180000 -Dorg.gradle.internal.http.socketTimeout=180000"
         run: gradle :app:assembleRelease --no-daemon --stacktrace
 
       - name: Verify APK

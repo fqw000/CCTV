@@ -153,14 +153,16 @@ final class SoftPlayer extends FrameLayout {
         }
     }
 
-    /** V10.38：按取流方式配置 IJK。
-     *  direct=true  = 第三方直连 m3u8：FFmpeg HLS demux + 硬解优先，正确处理分片衔接、
-     *                  PCR/DTS 时间戳与 SAR 宽高比（根治卡顿、音画不同步、画面不居中）。
-     *  direct=false = 官方本地代理明文 TS：保持软解容错，容忍 H5E 解密残留坏宏块。 */
+    /** 按取流方式配置 IJK。
+     *  两种模式统一软解（mediacodec=0）：本类固定 overlay-format=SDL_FCC__VTB（VTB 直接渲染），
+     *  MiTV4A（Amlogic）上硬解输出 buffer 与 VTB native window 不兼容——持续播放会触发
+     *  `ANativeWindow_lock: failed -38` + `dequeueBuffer failed`，音频正常但视频渲染线程
+     *  死循环失败，画面冻结。官方代理模式一直是软解、从未复现，故第三方直连也统一软解。
+     *  FFmpeg HLS demux 仍完整处理分片衔接/时间戳/SAR，与硬解无关。 */
     private void applyOptions(boolean direct) {
-        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", direct ? 1 : 0);
-        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", direct ? 1 : 0);
-        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-handle-resolution-change", direct ? 1 : 0);
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", 0);
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", 0);
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-handle-resolution-change", 0);
         // V10.41：探测参数必须足够大！之前代理模式用 analyzeduration=1/probesize=65536，
         // ffmpeg 读不出音频流参数（日志 Audio: aac, 0 channels）→ 音频轨没建起来 →
         // 画面正常但完全无声（setVolume 治不了这种无声）。实测 probesize>=262144 才能
@@ -170,7 +172,7 @@ final class SoftPlayer extends FrameLayout {
         // V10.39：reset 后音量会被 IJK 复位，每次 setDataSource 前重置音量与流类型。
         player.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC);
         player.setVolume(1.0f, 1.0f);
-        Diag.log("IJK " + (direct ? "直连模式（FFmpeg HLS 全功能 + 硬解）" : "代理模式（软解容错）"));
+        Diag.log("IJK " + (direct ? "直连模式（FFmpeg HLS 全功能 + 软解）" : "代理模式（软解容错）"));
     }
 
     /** headerSpec 形如 "User-Agent: xxx|Referer: yyy|K: V"，与 PlaylistRepo.buildHeaders 一致。 */
