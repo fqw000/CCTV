@@ -184,10 +184,24 @@ final class PlayerOverlay extends View {
         float nextBottom;
         float titleBottom;
         if (vodMode) {
-            // VOD：进度条上方只显示影片名 + 倍速提示，不显示 EPG 的"接下来"
+            // VOD：进度条上方一行叠加「点播标识 + 倍速/跳片头/跳片尾」控件（新增，
+            // 不占用下方原有的 频道名/线路/清晰度 标签行）。
             nextBottom = barY - Ui.dpf(24);
-            c.drawText("点播 · " + (vodSpeed == 1f ? "正常速度" : vodSpeed + "x"),
-                    x, nextBottom, tNext);
+            float vy = nextBottom - Ui.dpf(4);
+            float vx = chip(c, x, vy, "点播", pChipHi) + Ui.dpf(10);
+            spL = vx; spT = vy - Ui.dpf(8);
+            vx = chip(c, vx, vy, "倍速 " + vodSpeed + "x",
+                    vodFocus == 1 ? pChipHi : pChip) + Ui.dpf(6);
+            spR = vx - Ui.dpf(6); spB = vy + Ui.dpf(8);
+            inL = vx; inT = vy - Ui.dpf(8);
+            vx = chip(c, vx, vy, "跳片头", vodFocus == 2 ? pChipHi : pChip) + Ui.dpf(6);
+            inR = vx - Ui.dpf(6); inB = vy + Ui.dpf(8);
+            outL = vx; outT = vy - Ui.dpf(8);
+            vx = chip(c, vx, vy, "跳片尾", vodFocus == 3 ? pChipHi : pChip) + Ui.dpf(6);
+            outR = vx - Ui.dpf(6); outB = vy + Ui.dpf(8);
+            if (vodFocus == 0) { // 进度条焦点提示
+                Ui.rr(c, x, barY - Ui.dpf(2), x + barW, barY + Ui.dpf(5), Ui.dpf(1f), pChipHi);
+            }
             titleBottom = nextBottom - Ui.dpf(24);
             c.drawText(Ui.cut(vodTitle, tProg, W - Ui.dpf(56)), x, titleBottom, tProg);
         } else {
@@ -200,44 +214,27 @@ final class PlayerOverlay extends View {
         }
 
         // V10.28：取消频道名上方的台标/logo，只保留频道名 + 线路/清晰度标签
+        // ★ 原有信息标签（频道名/线路/清晰度/缓冲）在任何模式下都原样保留，不被 VOD 控件替换。
         float chanBottom = titleBottom - Ui.dpf(30);
         float chanX = x;
-        String nameTxt = vodMode ? "影片" : ch.name;
-        c.drawText(nameTxt, chanX, chanBottom, tChan);
+        c.drawText(ch.name, chanX, chanBottom, tChan);
         chL = chanX - Ui.dpf(3); chT = chanBottom - Ui.dpf(20);
-        chR = chanX + tChan.measureText(nameTxt) + Ui.dpf(3); chB = chanBottom + Ui.dpf(5);
+        chR = chanX + tChan.measureText(ch.name) + Ui.dpf(3); chB = chanBottom + Ui.dpf(5);
 
         float chipX = chR + Ui.dpf(10);
         float chipCy = chanBottom - Ui.dpf(4);
-        if (vodMode) {
-            // VOD：同一行 chip 区放「倍速 / 跳片头 / 跳片尾」，与进度条同屏，不新开窗口。
-            spL = chipX; spT = chipCy - Ui.dpf(8);
-            chipX = chip(c, chipX, chipCy, "倍速 " + vodSpeed + "x",
-                    vodFocus == 1 ? pChipHi : pChip) + Ui.dpf(6);
-            spR = chipX - Ui.dpf(6); spB = chipCy + Ui.dpf(8);
-            inL = chipX; inT = chipCy - Ui.dpf(8);
-            chipX = chip(c, chipX, chipCy, "跳片头", vodFocus == 2 ? pChipHi : pChip) + Ui.dpf(6);
-            inR = chipX - Ui.dpf(6); inB = chipCy + Ui.dpf(8);
-            outL = chipX; outT = chipCy - Ui.dpf(8);
-            chipX = chip(c, chipX, chipCy, "跳片尾", vodFocus == 3 ? pChipHi : pChip) + Ui.dpf(6);
-            outR = chipX - Ui.dpf(6); outB = chipCy + Ui.dpf(8);
-            if (vodFocus == 0) { // 进度条焦点提示
-                Ui.rr(c, x, barY - Ui.dpf(2), x + barW, barY + Ui.dpf(5), Ui.dpf(1f), pChipHi);
-            }
-        } else {
-            // 线路标签（命中区 lineL..lineB）
-            String lineTxt = (PlayInfo.line != null && PlayInfo.line.length() > 0) ? PlayInfo.line : "线路";
-            lineL = chipX; lineT = chipCy - Ui.dpf(8);
-            chipX = chip(c, chipX, chipCy, lineTxt, pChip) + Ui.dpf(6);
-            lineR = chipX - Ui.dpf(6); lineB = chipCy + Ui.dpf(8);
-            // 清晰度标签（真实档位优先；命中区 qL..qB）
-            String qual = (PlayInfo.quality != null && PlayInfo.quality.length() > 0)
-                    ? PlayInfo.quality : a.qualityLabel();
-            qL = chipX; qT = chipCy - Ui.dpf(8);
-            chipX = chip(c, chipX, chipCy, qual, pChipHi) + Ui.dpf(6);
-            qR = chipX - Ui.dpf(6); qB = chipCy + Ui.dpf(8);
-            if (a.isBuffering()) chip(c, chipX + Ui.dpf(6), chipCy, "缓冲中", pChip);
-        }
+        // 线路标签（命中区 lineL..lineB）
+        String lineTxt = (PlayInfo.line != null && PlayInfo.line.length() > 0) ? PlayInfo.line : "线路";
+        lineL = chipX; lineT = chipCy - Ui.dpf(8);
+        chipX = chip(c, chipX, chipCy, lineTxt, pChip) + Ui.dpf(6);
+        lineR = chipX - Ui.dpf(6); lineB = chipCy + Ui.dpf(8);
+        // 清晰度标签（真实档位优先；命中区 qL..qB）
+        String qual = (PlayInfo.quality != null && PlayInfo.quality.length() > 0)
+                ? PlayInfo.quality : a.qualityLabel();
+        qL = chipX; qT = chipCy - Ui.dpf(8);
+        chipX = chip(c, chipX, chipCy, qual, pChipHi) + Ui.dpf(6);
+        qR = chipX - Ui.dpf(6); qB = chipCy + Ui.dpf(8);
+        if (a.isBuffering()) chip(c, chipX + Ui.dpf(6), chipCy, "缓冲中", pChip);
 
         if (a.isBuffering()) {
             String s = "正在连接 " + ch.name + " …";
