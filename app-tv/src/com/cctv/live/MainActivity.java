@@ -1282,15 +1282,35 @@ public class MainActivity extends Activity {
         playCurrent();
     }
 
+    /* V10.61 借鉴 TiviMini「不预加载 / 后台零 CPU / 减少 wake-up」：
+     * 相邻频道预热做防抖 + 在途去重，避免快速连续换台堆积后台线程与网络请求。
+     * 当前频道 EPG 仍立即预取，不影响节目名显示；只合并「相邻预热」。 */
+    private static final java.util.Set<String> warmingKeys =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+    private static final java.util.concurrent.atomic.AtomicInteger warmingCount =
+            new java.util.concurrent.atomic.AtomicInteger(0);
+    private static final int MAX_WARM_THREADS = 4;
+    private int pendingPrefetchIdx = -1;
+    private final Runnable prefetchTask = new Runnable() {
+        public void run() {
+            int idx = pendingPrefetchIdx;
+            pendingPrefetchIdx = -1;
+            if (idx < 0 || idx >= Channels.ALL.size()) return;
+            if (idx + 1 < Channels.ALL.size()) EpgRepo.prefetch(Channels.ALL.get(idx + 1).key);
+            if (PlaylistRepo.custom(Channels.ALL.get(idx).key)) return;
+            // V10.11：预热相邻频道的 BK 取票（缓存 25 分钟），命中可省 200~340ms 握手。
+            warmTicket(finalIdx(idx - 1));
+            warmTicket(finalIdx(idx + 1));
+        }
+    };
+
     private void prefetchAround(int idx) {
+        // 当前频道 EPG 立即预取（零延迟影响）
         EpgRepo.prefetch(Channels.ALL.get(idx).key);
-        if (idx + 1 < Channels.ALL.size()) EpgRepo.prefetch(Channels.ALL.get(idx + 1).key);
-        if (PlaylistRepo.custom(Channels.ALL.get(idx).key)) return;
-        // V10.11：后台预热相邻频道的 BK 取票（缓存 25 分钟）。
-        // 换台时若命中缓存，可省掉 200~340ms 的同步 bkliveinfo 握手。
-        // 只预热票、不下载首片（首片是直播滚动窗口，提前下会过期且序号对不上）。
-        warmTicket(finalIdx(idx - 1));
-        warmTicket(finalIdx(idx + 1));
+        // 相邻预热防抖 250ms：快速翻台只预热最终停留的频道
+        pendingPrefetchIdx = idx;
+        ui.removeCallbacks(prefetchTask);
+        ui.postDelayed(prefetchTask, 250L);
     }
 
     private int finalIdx(int i) {
@@ -1301,9 +1321,13 @@ public class MainActivity extends Activity {
     private void warmTicket(final int idx) {
         final String key = Channels.ALL.get(idx).key;
         if (PlaylistRepo.custom(key) || !BkChannel.supported(key)) return;
+        if (!warmingKeys.add(key)) return;   // 同一 key 已在途，去重
+        if (warmingCount.get() >= MAX_WARM_THREADS) { warmingKeys.remove(key); return; }
+        warmingCount.incrementAndGet();
         new Thread(new Runnable() {
             public void run() {
                 try { BkChannel.playurls(key); } catch (Throwable ignore) {}
+                finally { warmingKeys.remove(key); warmingCount.decrementAndGet(); }
             }
         }, "warm-ticket-" + key).start();
     }
@@ -3212,6 +3236,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         anrWatchRunning = false;
+        ui.removeCallbacks(prefetchTask); pendingPrefetchIdx = -1;
         if (scrubber != null) { scrubber.cancel(); scrubber = null; }
         if (vodPlayer != null) { vodPlayer.close(); vodPlayer = null; }
         ui.removeCallbacksAndMessages(null);
