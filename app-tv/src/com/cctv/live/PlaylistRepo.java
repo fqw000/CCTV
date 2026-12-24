@@ -619,16 +619,22 @@ final class PlaylistRepo {
      *  仅作初筛，最终由播放时 demux 读到的 duration 裁决（直播流 duration 未定）。
      *  与内核无关——系统/IJK/Media3 均可承载识别后的 VOD 播放。 */
     static boolean isVod(String url, String group) {
+        // V10.61：明确的直播分类（央视/卫视/高清/国际）恒为直播，绝不被 URL 后缀误判为 VOD。
+        // 部分直播源站用 .mp4/.flv 承载伪直播（如广东卫视的 mp4 地址），
+        // 若只按后缀判 VOD 会导致上下键无法换台——直播频道必须保持直播控件。
+        if (group != null) {
+            if (Channels.CAT_CN.equals(group) || Channels.CAT_WS.equals(group)
+                    || Channels.CAT_UHD.equals(group) || Channels.CAT_INTL.equals(group)
+                    || Channels.CAT_ALL.equals(group) || Channels.CAT_FAV.equals(group)) return false;
+            String g = group.toLowerCase();
+            if (g.contains("电影") || g.contains("剧") || g.contains("影视")
+                    || g.contains("movie") || g.contains("series") || g.contains("vod")) return true;
+        }
         if (url != null && url.length() > 0) {
             String path = url.split("\\?", 2)[0].toLowerCase();
             // 不含 .ts：直播 TS 与点播 TS 无法从后缀区分，交给播放终裁。
             String[] vodExt = {".mp4", ".mkv", ".avi", ".mov", ".flv", ".webm", ".m4v"};
             for (String ext : vodExt) if (path.endsWith(ext)) return true;
-        }
-        if (group != null) {
-            String g = group.toLowerCase();
-            if (g.contains("电影") || g.contains("剧") || g.contains("影视")
-                    || g.contains("movie") || g.contains("series") || g.contains("vod")) return true;
         }
         return false;
     }

@@ -105,6 +105,9 @@ public class MainActivity extends Activity {
     /* ===== 播放类型缓存：仅内存，进程存活期有效；重启后台会重新识别，无需持久化 ===== */
     private final java.util.HashMap<String, Boolean> vodTypeCache = new java.util.HashMap<String, Boolean>();
     private boolean vodPreScreened = false;   // 本次起播的列表初筛结果（URL后缀/分组）
+    private String lastProbeUrl = "";         // 当前直连流 URL（播放后媒体文件准确判定用）
+    private String lastProbeHdr = "";         // 当前直连流 header 规格串
+    private int vodProbeToken = 0;            // 防止换台后旧 MediaProbe 回调覆盖新频道
     private boolean cachedVodType(String key) {
         if (key == null || key.length() == 0) return false;
         Boolean v = vodTypeCache.get(key);
@@ -114,21 +117,52 @@ public class MainActivity extends Activity {
         if (key != null && key.length() > 0) vodTypeCache.put(key, Boolean.valueOf(isVod));
     }
 
-    /** 播放终裁：duration + 稳定性（正时长≠VOD，HLS 滑动窗口直播也返回正时长）。
-     *  - duration ≤0/TIME_UNSET → 立即判 LIVE
-     *  - duration>0 且列表初筛命中(.mp4/电影分组) → 立即判 VOD
-     *  - duration>0 且初筛未命中（模糊）→ 1.5s 后复查 duration：稳定=VOD，变化=LIVE
+    /** 播放后准确终裁（V10.61）：先按频道语义粗判定（直播分类恒 LIVE，保证可换台），
+     *  起播后异步解析实际播放的媒体文件（HLS m3u8 清单 / 容器头），以文件解析结果为准：
+     *  - m3u8 有 ENDLIST / PLAYLIST-TYPE:VOD → 确定性 VOD
+     *  - m3u8 无 ENDLIST（滑动窗口）→ 确定性 LIVE
+     *  - 静态容器（mp4/flv 等）无法区分伪直播与点播 → UNKNOWN，回退语义 + duration 复查
      *  仅对第三方频道裁决（官方走代理不判）。 */
     private void resolveVodByDuration(String key, long durationMs) {
         if (key == null || !PlaylistRepo.custom(key)) return;
-        if (durationMs <= 0) { applyVodType(key, false, "duration<=0"); return; }   // 直播/未定
-        if (vodPreScreened) { applyVodType(key, true, "列表初筛命中"); return; }     // 初筛强信号
-
-        // 模糊：正时长但初筛未命中 → 1.5s 复查是否滑动窗口
-        vodCheckKey = key;
-        vodCheckFirst = durationMs;
         ui.removeCallbacks(vodStableCheck);
-        ui.postDelayed(vodStableCheck, 1500L);
+        String cat = chCat(key);
+        boolean liveCat = Channels.CAT_CN.equals(cat) || Channels.CAT_WS.equals(cat)
+                || Channels.CAT_UHD.equals(cat) || Channels.CAT_INTL.equals(cat);
+        // 粗判定：直播分类初始即 LIVE（可换台）；影视分类初始 VOD；其余按 duration 初判
+        applyVodType(key, !liveCat && vodPreScreened, "粗判定(" + cat + ")");
+
+        // 准确判定：解析实际播放的媒体文件（防换台串扰用 token）
+        final String probeKey = key;
+        final String probeCat = cat;
+        final int token = ++vodProbeToken;
+        if (lastProbeUrl.length() > 0) {
+            MediaProbe.probe(lastProbeUrl, lastProbeHdr, probeCat, new MediaProbe.Cb() {
+                public void onResult(final int kind, final String reason) {
+                    ui.post(new Runnable() {
+                        public void run() {
+                            if (token != vodProbeToken) return;   // 已换台，丢弃过期回调
+                            String k = probeKey;
+                            if (kind == MediaProbe.VOD) applyVodType(k, true, "文件解析·" + reason);
+                            else if (kind == MediaProbe.LIVE) applyVodType(k, false, "文件解析·" + reason);
+                            else {
+                                // 静态容器：文件自证不了，回退语义（直播分类恒 LIVE，其余看 duration 稳定性）
+                                boolean liveCatNow = Channels.CAT_CN.equals(probeCat)
+                                        || Channels.CAT_WS.equals(probeCat)
+                                        || Channels.CAT_UHD.equals(probeCat)
+                                        || Channels.CAT_INTL.equals(probeCat);
+                                if (liveCatNow) applyVodType(k, false, "静态容器·直播分类");
+                                else {
+                                    vodCheckKey = k; vodCheckFirst = currentDurationMs();
+                                    ui.removeCallbacks(vodStableCheck);
+                                    ui.postDelayed(vodStableCheck, 1500L);
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+        }
     }
 
     /** 复查：duration 稳定=VOD，变化=滑动窗口直播。 */
@@ -897,6 +931,8 @@ public class MainActivity extends Activity {
             // 真正的裁决交给播放终裁：onPrepared 时 duration 稳定 >60s 判定为 VOD。
             boolean isVod = PlaylistRepo.isVod(directUrl, chCat(key));
             vodPreScreened = isVod;   // 供 onPrepared 终裁判断是否需要稳定性复查
+            lastProbeUrl = directUrl;
+            lastProbeHdr = hdr == null ? "" : hdr;
             // 初筛只写 true；false 不覆盖终裁结果（URL 后缀不准，交给 onPrepared duration 裁决）
             if (isVod) cacheVodType(key, true);
             if (playerMode) {
@@ -912,6 +948,7 @@ public class MainActivity extends Activity {
             // 官方：专属本地代理 BK/H5E（取票/H5E 降级/回切机制在 LiveProxy 内部）。
             thirdDirect = false;
             vodPreScreened = false;
+            lastProbeUrl = "";
             ui.removeCallbacks(vodStableCheck);   // 官方频道：取消可能残留的复查
             cacheVodType(key, false);   // 官方频道恒为直播
             clearVodControls();
