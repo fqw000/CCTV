@@ -3159,8 +3159,9 @@ public class MainActivity extends Activity {
     }
 
     /* ==================== ANR 自检（V10.61） ====================
-     * 设备无 root 读不到 /data/anr/traces.txt：独立守护线程定期 ping 主线程，
-     * 若主线程长时间无响应，直接把主线程栈打到 logcat，定位卡死点。 */
+     * 设备无 root 读不到 /data/anr/traces.txt：独立守护线程每 1s ping 主线程，
+     * 超过 3.5s 未响应（早于系统 5s ANR 阈值）即把主线程栈打到 logcat。
+     * 只取主线程栈，避免 getAllStackTraces() 的全局 safepoint 卡死加剧 ANR。 */
     private volatile long anrPingAt = 0L;
     private volatile boolean anrWatchRunning = false;
     private Thread anrWatchThread;
@@ -3171,14 +3172,17 @@ public class MainActivity extends Activity {
         anrPingAt = System.currentTimeMillis();
         anrWatchThread = new Thread(new Runnable() {
             public void run() {
+                long lastDumpAt = 0L;
                 while (anrWatchRunning) {
-                    try { Thread.sleep(5000L); } catch (InterruptedException ignore) { break; }
+                    try { Thread.sleep(1000L); } catch (InterruptedException ignore) { break; }
                     long now = System.currentTimeMillis();
-                    // 主线程超过 15s 未响应 ping → 疑似 ANR，打栈
-                    if (now - anrPingAt > 15_000L) {
-                        Diag.log("ANR 自检：主线程 " + (now - anrPingAt) + "ms 未响应，dump 线程栈");
-                        dumpThreadStacks();
-                        anrPingAt = now;   // 重置避免刷屏
+                    // 主线程超过 3.5s 未消费 ping → 疑似 ANR，赶在系统 5s 前打栈
+                    if (now - anrPingAt > 3500L) {
+                        if (now - lastDumpAt >= 10_000L) {   // 10s 内只打一次，避免刷屏
+                            Diag.log("ANR 自检：主线程 " + (now - anrPingAt) + "ms 未响应，dump 主线程栈");
+                            dumpMainStack();
+                            lastDumpAt = now;
+                        }
                         continue;
                     }
                     ui.post(new Runnable() {
@@ -3191,23 +3195,17 @@ public class MainActivity extends Activity {
         anrWatchThread.start();
     }
 
-    private static void dumpThreadStacks() {
+    /** 只取主线程栈（轻量、无全局 safepoint），定位主线程卡死点。 */
+    private static void dumpMainStack() {
         try {
-            Map<Thread, StackTraceElement[]> all = Thread.getAllStackTraces();
-            for (Map.Entry<Thread, StackTraceElement[]> e : all.entrySet()) {
-                Thread t = e.getKey();
-                String name = t.getName();
-                // 只打主线程与关键工作线程，避免日志爆炸
-                if (!"main".equals(name) && !name.contains("speed") && !name.contains("pool")
-                        && !name.contains("epg") && !name.contains("OkHttp")) continue;
-                StringBuilder sb = new StringBuilder("ANR 栈 [" + name + " state=" + t.getState() + "] ");
-                StackTraceElement[] st = e.getValue();
-                int n = Math.min(st == null ? 0 : st.length, 18);
-                for (int i = 0; i < n; i++) sb.append(st[i].toString()).append(" | ");
-                Diag.log(sb.toString());
-            }
+            Thread main = android.os.Looper.getMainLooper().getThread();
+            StackTraceElement[] st = main.getStackTrace();
+            StringBuilder sb = new StringBuilder("ANR 主线程栈 [" + main.getState() + "] ");
+            int n = Math.min(st == null ? 0 : st.length, 30);
+            for (int i = 0; i < n; i++) sb.append(st[i].toString()).append(" | ");
+            Diag.log(sb.toString());
         } catch (Throwable t) {
-            Diag.log("ANR 栈 dump 失败：" + t.getMessage());
+            Diag.log("ANR 主线程栈 dump 失败：" + t.getMessage());
         }
     }
 

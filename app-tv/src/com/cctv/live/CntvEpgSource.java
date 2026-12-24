@@ -20,7 +20,8 @@ final class CntvEpgSource implements EpgSource {
             h.put("User-Agent", Sources.globalUa());
             h.put("Referer", "https://tv.cctv.com/");
             String body = Cctv.httpGet(url, h, 15000);
-            if (body == null || body.length() == 0) return null;
+            if (body == null || body.length() == 0)
+                throw new EpgRepo.FetchError("HTTP 空响应 " + ch);
             JSONObject root = new JSONObject(body);
             JSONObject data = root.optJSONObject("data");
             if (data == null) return null;
@@ -42,16 +43,20 @@ final class CntvEpgSource implements EpgSource {
             if (out.isEmpty()) return null;
             EpgRepo.save(ch, d, tag, out);
             return out;
+        } catch (EpgRepo.FetchError e) {
+            throw e;   // 网络/空响应：交由 EpgRepo 计入失败冷却
         } catch (Throwable t) {
-            // 只记日志，不覆盖播放链路的错误提示（EPG 挂了不影响看直播）
+            // JSON 解析等源故障同样视为网络类失败，不覆盖播放链路错误提示
             Diag.log("EPG " + ch + " 拉取失败: " + t.getClass().getSimpleName()
                     + (t.getMessage() == null ? "" : " " + t.getMessage()));
-            return null;
+            throw new EpgRepo.FetchError(t.getClass().getSimpleName());
         }
     }
 
     public boolean available(String d, String tag) {
-        List<EpgRepo.Program> got = fetch("cctv1", d, tag);
-        return got != null && !got.isEmpty();
+        try {
+            List<EpgRepo.Program> got = fetch("cctv1", d, tag);
+            return got != null && !got.isEmpty();
+        } catch (EpgRepo.FetchError e) { return false; }
     }
 }

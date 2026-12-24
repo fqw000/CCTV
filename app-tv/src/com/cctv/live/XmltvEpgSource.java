@@ -22,7 +22,7 @@ final class XmltvEpgSource implements EpgSource {
                 XmlTv.abortLoad();
                 Diag.log("EPG XMLTV 解析失败: " + t.getClass().getSimpleName()
                         + (t.getMessage() == null ? "" : " " + t.getMessage()));
-                return null;
+                throw new EpgRepo.FetchError(t.getClass().getSimpleName());
             }
         }
         Channels.Ch c = Channels.byKey(ch);
@@ -53,7 +53,9 @@ final class XmltvEpgSource implements EpgSource {
     }
 
     public boolean available(String d, String tag) {
-        List<EpgRepo.Program> got = fetch("cctv1", d, tag);
-        return got != null && !got.isEmpty();
+        try {
+            List<EpgRepo.Program> got = fetch("cctv1", d, tag);
+            return got != null && !got.isEmpty();
+        } catch (EpgRepo.FetchError e) { return false; }
     }
 }

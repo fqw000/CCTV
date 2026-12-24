@@ -47,11 +47,17 @@ final class EpgRepo {
     private static final EpgSource CNTV = new CntvEpgSource();
     private static final EpgSource XMLTV = new XmltvEpgSource();
     private static final ExecutorService POOL = Executors.newFixedThreadPool(3);
+    /** 网络/解析失败信号：与「该频道合法无节目单（返回 null）」区分，
+     *  避免把无 EPG 频道误当源故障触发全局冷却。 */
+    static final class FetchError extends RuntimeException {
+        FetchError(String msg) { super(msg); }
+    }
+
     /** V10.61 高占用优化：EPG 源整体不可用（DNS/网络失败）时进入冷却，
-     *  避免 258 频道各自重试 3 次累积成大量 DNS 请求打满 CPU。 */
-    private static int failStreak = 0;
-    private static long coolUntil = 0L;
-    private static final int FAIL_LIMIT = 4;              // 连续失败 4 次即冷却
+     *  仅统计真正的网络/解析失败（FetchError），不含合法空节目单。 */
+    private static volatile int failStreak = 0;
+    private static volatile long coolUntil = 0L;
+    private static final int FAIL_LIMIT = 4;              // 连续网络失败 4 次即冷却
     private static final long COOL_MS = 60_000L;          // 冷却 60 秒
     private static final Handler UI = new Handler(Looper.getMainLooper());
 
@@ -117,11 +123,16 @@ final class EpgRepo {
             POOL.execute(new Runnable() {
                 public void run() {
                     List<Program> got = null;
-                    for (int attempt = 0; attempt < 3 && (got == null || got.isEmpty()); attempt++) {
+                    final boolean[] netErr = {false};
+                    for (int attempt = 0; attempt < 3 && got == null && !netErr[0]; attempt++) {
                         if (attempt > 0) {
                             try { Thread.sleep(1200L * attempt); } catch (InterruptedException ignore) {}
                         }
-                        got = fetch(ch, dayKey());
+                        try {
+                            got = fetch(ch, dayKey());
+                        } catch (FetchError e) {
+                            netErr[0] = true;   // 网络/源故障：计入失败冷却，不再无谓重试
+                        }
                     }
                     final List<Program> gotF = got;
                     UI.post(new Runnable() {
@@ -130,11 +141,15 @@ final class EpgRepo {
                             if (gotF != null && !gotF.isEmpty()) {
                                 CACHE.put(ch, gotF);
                                 failStreak = 0; coolUntil = 0L;   // 有成功即解除冷却
-                            } else {
-                                failStreak++;
-                                if (failStreak >= FAIL_LIMIT) {
-                                    coolUntil = System.currentTimeMillis() + COOL_MS;
-                                    Diag.log("EPG 连续失败 " + failStreak + " 次 → 冷却 " + (COOL_MS / 1000) + "s");
+                            } else if (netErr[0]) {
+                                // 仅网络/源故障计入冷却；合法空节目单不触发
+                                long now = System.currentTimeMillis();
+                                if (now >= coolUntil) {   // 冷却期内不重复累加/刷屏
+                                    failStreak++;
+                                    if (failStreak >= FAIL_LIMIT) {
+                                        coolUntil = now + COOL_MS;
+                                        Diag.log("EPG 连续网络失败 " + failStreak + " 次 → 冷却 " + (COOL_MS / 1000) + "s");
+                                    }
                                 }
                             }
                             // V10.46：无论成功/失败都通知 UI 重绘。
