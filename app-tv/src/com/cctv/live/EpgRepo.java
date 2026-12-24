@@ -47,6 +47,12 @@ final class EpgRepo {
     private static final EpgSource CNTV = new CntvEpgSource();
     private static final EpgSource XMLTV = new XmltvEpgSource();
     private static final ExecutorService POOL = Executors.newFixedThreadPool(3);
+    /** V10.61 高占用优化：EPG 源整体不可用（DNS/网络失败）时进入冷却，
+     *  避免 258 频道各自重试 3 次累积成大量 DNS 请求打满 CPU。 */
+    private static int failStreak = 0;
+    private static long coolUntil = 0L;
+    private static final int FAIL_LIMIT = 4;              // 连续失败 4 次即冷却
+    private static final long COOL_MS = 60_000L;          // 冷却 60 秒
     private static final Handler UI = new Handler(Looper.getMainLooper());
 
     // C1 修复：主线程(prefetch/绘制)与 POOL 工作线程并发读写，改用并发容器杜绝 HashMap/HashSet 竞态。
@@ -104,6 +110,8 @@ final class EpgRepo {
             CACHE.put(ch, list);
             return list;
         }
+        // V10.61：源整体失败冷却期内不再发请求（缓存/本地已优先返回）
+        if (System.currentTimeMillis() < coolUntil) return null;
         if (!LOADING.contains(ch)) {
             LOADING.add(ch);
             POOL.execute(new Runnable() {
@@ -119,7 +127,16 @@ final class EpgRepo {
                     UI.post(new Runnable() {
                         public void run() {
                             LOADING.remove(ch);
-                            if (gotF != null && !gotF.isEmpty()) CACHE.put(ch, gotF);
+                            if (gotF != null && !gotF.isEmpty()) {
+                                CACHE.put(ch, gotF);
+                                failStreak = 0; coolUntil = 0L;   // 有成功即解除冷却
+                            } else {
+                                failStreak++;
+                                if (failStreak >= FAIL_LIMIT) {
+                                    coolUntil = System.currentTimeMillis() + COOL_MS;
+                                    Diag.log("EPG 连续失败 " + failStreak + " 次 → 冷却 " + (COOL_MS / 1000) + "s");
+                                }
+                            }
                             // V10.46：无论成功/失败都通知 UI 重绘。
                             // 原实现仅在成功时回调，失败时 LOADING 已清除但画面仍停在
                             // "正在获取节目单…"（isLoading 已 false，却无刷新触发），

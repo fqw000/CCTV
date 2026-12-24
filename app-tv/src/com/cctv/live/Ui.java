@@ -110,11 +110,22 @@ final class Ui {
         return p;
     }
 
+    /** 电视端字号整体放大（保持页面内字号层级关系，不破坏大小对比）。
+     *  1920x1080 宽屏电视远距离观看：整体 ×1.2，并保证最小 11sp（8.5~10sp 当时仅 17~20px 看不清）。
+     *  手机/窄屏完全不变。TV_FONT_SCALE 可一处调节全局字号。 */
+    private static final float TV_FONT_SCALE = 1.2f;
+    private static final float TV_FONT_MIN_SP = 11f;
+    private static float tvScaledSp(float sizeSp) {
+        boolean tv = screenW >= screenH && screenW / density >= 900f;
+        if (!tv) return sizeSp;
+        return Math.max(TV_FONT_MIN_SP, sizeSp * TV_FONT_SCALE);
+    }
+
     /** 文字 paint（size 为 sp，内部换算 px）。每次新建，允许并发持有。 */
     static Paint text(float sizeSp, int color, boolean bold) {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
         p.setTypeface(bold ? BOLD : NORM);
-        p.setTextSize(sp(sizeSp));
+        p.setTextSize(sp(tvScaledSp(sizeSp)));
         p.setColor(color);
         p.setStyle(Paint.Style.FILL);
         return p;

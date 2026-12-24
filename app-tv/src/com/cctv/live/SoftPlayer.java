@@ -46,6 +46,9 @@ final class SoftPlayer extends FrameLayout {
     private String pendingHeaderSpec = null;
     private boolean pendingDirect = false;
     private boolean startWhenReady = false;
+    // 诊断开关：true=MediaCodec 硬解（验证长时间播放音画同步）；默认 false=软解（历史稳定配置）。
+    private boolean hardDecode = false;
+    void setHardDecode(boolean on) { hardDecode = on; }
 
     SoftPlayer(Context c) {
         super(c);
@@ -53,7 +56,8 @@ final class SoftPlayer extends FrameLayout {
         IjkMediaPlayer.native_profileBegin("libijkplayer.so");
         player = new IjkMediaPlayer();
 
-        // ★ 强制软解：这是本类存在的唯一理由
+        // ★ 解码方式：默认软解（历史稳定配置）；诊断开关可切 MediaCodec 硬解。
+        // 注意：真实 option 在 applyOptions() 里设置（本处设置早于 setHardDecode 调用）。
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", 0);
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", 0);
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-handle-resolution-change", 0);
@@ -160,7 +164,8 @@ final class SoftPlayer extends FrameLayout {
      *  死循环失败，画面冻结。官方代理模式一直是软解、从未复现，故第三方直连也统一软解。
      *  FFmpeg HLS demux 仍完整处理分片衔接/时间戳/SAR，与硬解无关。 */
     private void applyOptions(boolean direct) {
-        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", 0);
+        int mc = hardDecode ? 1 : 0;
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", mc);
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", 0);
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-handle-resolution-change", 0);
         // V10.41：探测参数必须足够大！之前代理模式用 analyzeduration=1/probesize=65536，
@@ -169,10 +174,14 @@ final class SoftPlayer extends FrameLayout {
         // 正确识别 1080p TS 的 AAC 44.1k/2ch。两种模式统一给足探测量（1MB/1s）。
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "analyzeduration", 300000);
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "probesize", 500000);
+        // 音画同步：framedrop=1 让视频落后时主动丢帧追赶音频；reset 后显式重设，避免 option 丢失。
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "framedrop", 1);
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "min-frames", 2);
         // V10.39：reset 后音量会被 IJK 复位，每次 setDataSource 前重置音量与流类型。
         player.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC);
         player.setVolume(1.0f, 1.0f);
-        Diag.log("IJK " + (direct ? "直连模式（FFmpeg HLS 全功能 + 软解）" : "代理模式（软解容错）"));
+        Diag.log("IJK " + (direct ? "直连" : "代理") + " · " + (hardDecode ? "MediaCodec硬解" : "软解")
+                + " · framedrop=1");
     }
 
     /** headerSpec 形如 "User-Agent: xxx|Referer: yyy|K: V"，与 PlaylistRepo.buildHeaders 一致。 */
@@ -265,4 +274,14 @@ final class SoftPlayer extends FrameLayout {
     boolean isPlaying() { try { return !released && player.isPlaying(); } catch (Throwable t) { return false; } }
     int position() { try { return (int) player.getCurrentPosition(); } catch (Throwable t) { return 0; } }
     String url() { return dataSource; }
+
+    /* ===== VOD 能力（影视流识别后使用，供 IjkCore 适配） ===== */
+    long durationMs() { try { return player.getDuration(); } catch (Throwable t) { return 0; } }
+    void seekToMs(long ms) { try { player.seekTo(ms); } catch (Throwable ignore) {} }
+    void setSpeed(float s) { try { player.setSpeed(s); } catch (Throwable ignore) {} }
+    float speed() { return lastSpeed; }
+    private float lastSpeed = 1f;
+    void rememberSpeed(float s) { lastSpeed = s; }
+
+
 }

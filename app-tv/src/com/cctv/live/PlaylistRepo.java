@@ -615,6 +615,33 @@ final class PlaylistRepo {
         return v;
     }
 
+    /** 影视流初筛：URL 路径（去 query）是常见视频文件后缀，或分组名含影视关键词。
+     *  仅作初筛，最终由播放时 demux 读到的 duration 裁决（直播流 duration 未定）。
+     *  与内核无关——系统/IJK/Media3 均可承载识别后的 VOD 播放。 */
+    static boolean isVod(String url, String group) {
+        if (url != null && url.length() > 0) {
+            String path = url.split("\\?", 2)[0].toLowerCase();
+            // 不含 .ts：直播 TS 与点播 TS 无法从后缀区分，交给播放终裁。
+            String[] vodExt = {".mp4", ".mkv", ".avi", ".mov", ".flv", ".webm", ".m4v"};
+            for (String ext : vodExt) if (path.endsWith(ext)) return true;
+        }
+        if (group != null) {
+            String g = group.toLowerCase();
+            if (g.contains("电影") || g.contains("剧") || g.contains("影视")
+                    || g.contains("movie") || g.contains("series") || g.contains("vod")) return true;
+        }
+        return false;
+    }
+
+    /** 按频道 key 判断是否为影视流（从缓存的 URL + 分组推断）。 */
+    static boolean isVod(String key) {
+        if (key == null) return false;
+        int idx = Channels.indexOf(key);
+        if (idx < 0) return false;
+        Channels.Ch ch = Channels.ALL.get(idx);
+        return isVod(ch.stream, ch.cat);
+    }
+
     private static String categoryOf(String group, String name) {
         String g = group == null ? "" : group.toLowerCase();
         String n = name == null ? "" : name.toLowerCase();

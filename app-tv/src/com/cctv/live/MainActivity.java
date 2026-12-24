@@ -98,7 +98,75 @@ public class MainActivity extends Activity {
 
     /** VOD 阶段0 POC：--es vodurl <url> 启动时进入点播调试模式（复用 PlayerOverlay，不改直播链路）。 */
     private boolean vodMode = false;
+    private boolean replayUi = false;   // 回看复用 VOD 播放页控件（共用 active 播放器）
     private VodPlayer vodPlayer;
+    private android.view.View vodView;   // 当前 VOD 播放器 View，换台时先移除避免叠加
+
+    /* ===== 播放类型缓存：仅内存，进程存活期有效；重启后台会重新识别，无需持久化 ===== */
+    private final java.util.HashMap<String, Boolean> vodTypeCache = new java.util.HashMap<String, Boolean>();
+    private boolean vodPreScreened = false;   // 本次起播的列表初筛结果（URL后缀/分组）
+    private boolean cachedVodType(String key) {
+        if (key == null || key.length() == 0) return false;
+        Boolean v = vodTypeCache.get(key);
+        return v != null && v.booleanValue();
+    }
+    private void cacheVodType(String key, boolean isVod) {
+        if (key != null && key.length() > 0) vodTypeCache.put(key, Boolean.valueOf(isVod));
+    }
+
+    /** 播放终裁：duration + 稳定性（正时长≠VOD，HLS 滑动窗口直播也返回正时长）。
+     *  - duration ≤0/TIME_UNSET → 立即判 LIVE
+     *  - duration>0 且列表初筛命中(.mp4/电影分组) → 立即判 VOD
+     *  - duration>0 且初筛未命中（模糊）→ 1.5s 后复查 duration：稳定=VOD，变化=LIVE
+     *  仅对第三方频道裁决（官方走代理不判）。 */
+    private void resolveVodByDuration(String key, long durationMs) {
+        if (key == null || !PlaylistRepo.custom(key)) return;
+        if (durationMs <= 0) { applyVodType(key, false, "duration<=0"); return; }   // 直播/未定
+        if (vodPreScreened) { applyVodType(key, true, "列表初筛命中"); return; }     // 初筛强信号
+
+        // 模糊：正时长但初筛未命中 → 1.5s 复查是否滑动窗口
+        vodCheckKey = key;
+        vodCheckFirst = durationMs;
+        ui.removeCallbacks(vodStableCheck);
+        ui.postDelayed(vodStableCheck, 1500L);
+    }
+
+    /** 复查：duration 稳定=VOD，变化=滑动窗口直播。 */
+    private String vodCheckKey = "";
+    private long vodCheckFirst = 0;
+    private final Runnable vodStableCheck = new Runnable() {
+        public void run() {
+            long second = currentDurationMs();
+            boolean stable = second > 0 && Math.abs(second - vodCheckFirst) <= 2000L;
+            applyVodType(vodCheckKey, stable,
+                    "复查 " + vodCheckFirst + "→" + second + (stable ? " 稳定" : " 变化"));
+        }
+    };
+
+    /** 读取当前活跃内核的 duration（复查用）。 */
+    private long currentDurationMs() {
+        try {
+            int core = activeCore(currentKey());
+            if (core == Prefs.CORE_MEDIA3 && media3 != null) return media3.duration();
+            if (core == Prefs.CORE_IJK && soft != null) return soft.durationMs();
+            return video.getDuration();
+        } catch (Throwable t) { return 0; }
+    }
+
+    /** 应用裁决结果（更新缓存 + 必要时切控件）。 */
+    private void applyVodType(String key, boolean vod, String reason) {
+        if (vod == cachedVodType(key)) return;   // 无变化，避免重复切控件
+        cacheVodType(key, vod);
+        Diag.step("播放终裁 " + reason + " → " + (vod ? "VOD 点播" : "直播"));
+        if (playerMode) {
+            if (vod) setupVodControls(currentTitle()); else clearVodControls();
+        }
+    }
+
+    private String currentTitle() {
+        int idx = Channels.indexOf(currentKey());
+        return idx >= 0 && idx < Channels.ALL.size() ? Channels.ALL.get(idx).name : "VOD 点播";
+    }
 
     private final Handler ui = new Handler();
     private long appStartAt = 0L;
@@ -113,6 +181,12 @@ public class MainActivity extends Activity {
         if (playing >= 0 && playing < Channels.ALL.size()) return Channels.ALL.get(playing).key;
         String k = Prefs.lastKey();
         return k == null ? "" : k;
+    }
+
+    /** 当前频道分组（影视流初筛用）。 */
+    private String chCat(String key) {
+        int idx = key == null ? -1 : Channels.indexOf(key);
+        return idx >= 0 && idx < Channels.ALL.size() ? Channels.ALL.get(idx).cat : "";
     }
 
     private static String clockCache = "";
@@ -162,6 +236,11 @@ public class MainActivity extends Activity {
             if (startIdx >= 0) playing = startIdx;
         }
         devSrc = getIntent() == null ? null : getIntent().getStringExtra("src");
+        // 诊断开关：--es thirdcore 0/1/2 直接设置第三方内核（0=系统 1=IJK 2=Media3）
+        if (getIntent() != null && getIntent().getStringExtra("thirdcore") != null) {
+            try { Prefs.thirdCore(Integer.parseInt(getIntent().getStringExtra("thirdcore"))); }
+            catch (Throwable ignore) {}
+        }
         // V10.38：播放器内核（设置页可选）。--es soft 1 可强制 IJK 内核用于调试。
         softMode = Prefs.playerCore() == Prefs.CORE_IJK;
         if (getIntent() != null && "1".equals(getIntent().getStringExtra("soft"))) {
@@ -188,6 +267,7 @@ public class MainActivity extends Activity {
         ui.post(clockTick);
         appStartAt = System.currentTimeMillis();
         Prefs.homeFocus(1);   // 新会话无历史：首页焦点回到「进入直播」（V10.43 首页 5 按钮：搜索在左）
+        startAnrWatch();      // V10.61：ANR 自检守护线程
     }
 
     private void buildUi() {
@@ -208,6 +288,7 @@ public class MainActivity extends Activity {
                 // 出画 Diagnostics：能走到这里说明 demux + 解码器都已就绪
                 Diag.step("onPrepared " + mp.getVideoWidth() + "x" + mp.getVideoHeight()
                         + " / " + mp.getDuration() + "ms / 已推 " + (Diag.bytes / 1024) + "KB");
+                resolveVodByDuration(streamKey, mp.getDuration());   // 播放终裁：duration 判 VOD
                 if (playErr > 0) { playErr = 0; Diag.err = ""; }
                 overlay.invalidate();
             }
@@ -265,9 +346,15 @@ public class MainActivity extends Activity {
         // 保证老电视上即使 native 库不兼容也不会白屏。
         try {
             soft = new SoftPlayer(this);
+            // 诊断开关：--es ijkhard 1 启用 MediaCodec 硬解，验证长时间播放音画同步。
+            if (getIntent() != null && "1".equals(getIntent().getStringExtra("ijkhard"))) {
+                soft.setHardDecode(true);
+                Diag.step("IJK 硬解诊断模式已开启");
+            }
             soft.setListener(new SoftPlayer.Listener() {
                 public void onPrepared(int w, int h) {
                     Diag.step("IJK onPrepared " + w + "x" + h + " / 已推 " + (Diag.bytes / 1024) + "KB");
+                    resolveVodByDuration(streamKey, soft != null ? soft.durationMs() : 0);
                     if (playErr > 0) { playErr = 0; Diag.err = ""; }
                     overlay.invalidate();
                 }
@@ -317,6 +404,7 @@ public class MainActivity extends Activity {
             media3.setListener(new Media3Player.Listener() {
                 public void onPrepared(int w, int h) {
                     Diag.step("Media3 onPrepared " + w + "x" + h + " / 已推 " + (Diag.bytes / 1024) + "KB");
+                    resolveVodByDuration(streamKey, media3 != null ? media3.duration() : 0);
                     if (playErr > 0) { playErr = 0; Diag.err = ""; }
                     overlay.invalidate();
                 }
@@ -389,11 +477,6 @@ public class MainActivity extends Activity {
                 else if (epgSheetOpen) epgSheet.handleKey(keyCode, null);
             }
             public void onVodChip(int which) { handleVodChip(which); }
-            public void onVodCenter(int which) {
-                if (which == 0) vodPlayer.seekBy(-10000L);
-                else if (which == 1) toggleVodPause();
-                else if (which == 2) vodPlayer.seekBy(10000L);
-            }
         });
 
         // V10.14：弹出面板放在最上层
@@ -692,6 +775,21 @@ public class MainActivity extends Activity {
         playCurrent();
     }
 
+    /** 回看进入 VOD 式播放页：共用 active 播放器，显示进度条+按钮行，角标「回看」。 */
+    private void enterReplayUi(Channels.Ch ch) {
+        if (!playerMode) return;
+        replayUi = true;
+        vodMode = true;
+        overlay.setReplayMode(true);
+        overlay.setVodMode(true);
+        overlay.setVodTitle("回看 · " + ch.name);
+        overlay.setVodPaused(false);
+        overlay.closeVodOverlays();
+        overlay.hide();   // 纯画面，控件由按键呼出（与 VOD 一致）
+        if (scrubber != null) scrubber.cancel();
+        overlay.setVodPreview(-1, 0);
+    }
+
     /** V10.33：回看已结束节目。复用直播播放器与代理，仅换成 /replay.ts 长连接。 */
     void playReplay(Channels.Ch ch, long startSec, long endSec) {
         if (ch == null || proxy == null || !proxyReady) {
@@ -715,7 +813,7 @@ public class MainActivity extends Activity {
         streamKey = ch.key;
         String url = proxy.replayUrl(ch.key, Prefs.quality(), startSec, endSec);
         restartPlayer(Uri.parse(url), ch.key);
-        if (playerMode) { overlay.show(); bumpOverlay(); }
+        enterReplayUi(ch);
         toast("回看 " + ch.name);
     }
 
@@ -744,11 +842,12 @@ public class MainActivity extends Activity {
         thirdDirect = true;
         restartPlayer(Uri.parse(url), ch.key, PlaylistRepo.headersOf(ch.key), true);
         PlayInfo.set("第三方回看 · LibVLC", "", false);
-        if (playerMode) { overlay.show(); bumpOverlay(); }
+        enterReplayUi(ch);
         toast("回看 " + ch.name);
     }
 
     void playCurrent() {
+        if (replayUi) clearVodControls();   // 回看切回实时直播 → 退出 VOD 控件层
         // V10.17：换台/重连瞬间即给占位线路标签，避免残留上一频道的 H5E/BK（真实值由推片线程回填）
         PlayInfo.set("线路获取中…", "", false);
         if (devSrc != null) {
@@ -776,14 +875,14 @@ public class MainActivity extends Activity {
             if (key.equals(exhaustedKey)) {
                 thirdDirect = false;
                 Diag.fail("该频道所有直连线路均不可用：" + key, null);
-                if (playerMode) { overlay.show(); bumpOverlay(); }
+                if (playerMode && !vodMode) { overlay.show(); bumpOverlay(); }
                 return;
             }
             String directUrl = PlaylistRepo.urlOf(key);
             if (directUrl == null || directUrl.length() == 0) {
                 thirdDirect = false;
                 Diag.fail("第三方频道无直连地址：" + key, null);
-                if (playerMode) overlay.show();
+                if (playerMode && !vodMode) overlay.show();
                 toast("该频道无可用直连地址");
                 return;
             }
@@ -792,12 +891,30 @@ public class MainActivity extends Activity {
             int tc = activeCore(key);
             String coreName = tc == Prefs.CORE_MEDIA3 ? "Media3+FFmpeg"
                     : tc == Prefs.CORE_IJK ? "IJK" : "LibVLC";
+            // 影视流识别：只切换控件显示模式，不新建播放器实例。
+            // 直播/影视共用同一个播放器，切台只换数据源（用户强调的统一模型）。
+            // 影视流初筛：仅 URL 后缀 + 分组分类；不靠频道名（"第X集"是个例，不可靠）。
+            // 真正的裁决交给播放终裁：onPrepared 时 duration 稳定 >60s 判定为 VOD。
+            boolean isVod = PlaylistRepo.isVod(directUrl, chCat(key));
+            vodPreScreened = isVod;   // 供 onPrepared 终裁判断是否需要稳定性复查
+            // 初筛只写 true；false 不覆盖终裁结果（URL 后缀不准，交给 onPrepared duration 裁决）
+            if (isVod) cacheVodType(key, true);
+            if (playerMode) {
+                if (isVod) {
+                    Diag.step("影视流识别 → VOD 控件模式（" + coreName + "，复用播放器）：" + key);
+                    setupVodControls(Channels.ALL.get(playing).name);
+                } else clearVodControls();
+            }
             Diag.step("第三方直连 " + coreName + "：" + key);
             restartPlayer(Uri.parse(directUrl), key, hdr, true);
             PlayInfo.set("第三方直连 · " + coreName, "", false);
         } else {
             // 官方：专属本地代理 BK/H5E（取票/H5E 降级/回切机制在 LiveProxy 内部）。
             thirdDirect = false;
+            vodPreScreened = false;
+            ui.removeCallbacks(vodStableCheck);   // 官方频道：取消可能残留的复查
+            cacheVodType(key, false);   // 官方频道恒为直播
+            clearVodControls();
             restartPlayer(Uri.parse(proxy.streamUrl(key, Prefs.quality())), key);
         }
         if (playerMode) {
@@ -859,7 +976,12 @@ public class MainActivity extends Activity {
                         video.setVisibility(View.GONE);
                         if (soft != null) soft.setVisibility(View.GONE);
                         media3.setVisibility(View.VISIBLE);
-                        media3.setDataSource(uri.toString(), headerSpec, direct);
+                        // Media3 的 direct=true 会强制 HLS 分支；mp4/mkv 点播直链必须传 false，
+                        // 否则 ProgressiveMediaSource 不走、播放失败（换台页预览影视流黑屏的根因）。
+                        String u = uri.toString();
+                        // mp4/mkv 点播直链走 Progressive（false）；m3u8 直播走 HLS（direct=true）。
+                        boolean asHls = direct && !PlaylistRepo.isVod(u, null);
+                        media3.setDataSource(u, headerSpec, asHls);
                         media3.start();
                     } else if (useIjk) {
                         video.setVisibility(View.GONE);
@@ -909,7 +1031,7 @@ public class MainActivity extends Activity {
         // 全部 URL 失效：明确错误提示，不回退代理；标记该频道阻止 onError 的无效重连循环。
         exhaustedKey = streamKey;
         Diag.fail("第三方直连全部线路失败：" + streamKey, null);
-        if (playerMode) { overlay.show(); bumpOverlay(); }
+        if (playerMode && !vodMode) { overlay.show(); bumpOverlay(); }
         toast("该频道所有直连线路均不可用");
     }
 
@@ -945,7 +1067,13 @@ public class MainActivity extends Activity {
      */
     private final Runnable playWatchdog = new Runnable() {
         public void run() {
-            if (vodMode) { ui.postDelayed(this, 1000); return; }   // VOD POC：不干扰点播模式
+            // 影视流共用播放器：每秒同步进度到 overlay（调试独立实例由 VodPlayer 自己回调）
+            if (vodMode && vodPlayer == null) {
+                long pos = activePosition(), dur = activeDuration();
+                if (dur > 0) overlay.setVodProgress(pos, dur);
+                ui.postDelayed(this, 1000); return;
+            }
+            if (vodMode) { ui.postDelayed(this, 1000); return; }
             try {
                 if (streamKey != null && !buffering && Diag.err != null && Diag.err.length() > 0) {
                     int coreNow = activeCore(currentKey());
@@ -1034,6 +1162,14 @@ public class MainActivity extends Activity {
         if (c == Prefs.CORE_MEDIA3 && media3 == null) return Prefs.CORE_SYSTEM;
         if (c == Prefs.CORE_IJK && soft == null) return Prefs.CORE_SYSTEM;
         return c;
+    }
+
+    /** 当前活跃内核的显示名（供播放器控件标签用）。 */
+    String currentCoreLabel() {
+        try {
+            int c = activeCore(currentKey());
+            return c == Prefs.CORE_MEDIA3 ? "Media3" : c == Prefs.CORE_IJK ? "IJK" : "系统内核";
+        } catch (Throwable t) { return "系统内核"; }
     }
 
     private static String coreName(int c) {
@@ -1188,7 +1324,11 @@ public class MainActivity extends Activity {
         overlay.setAlpha(0f);
         overlay.show();
         bumpOverlay();
-        if (!Channels.ALL.get(playing).key.equals(streamKey)) playCurrent();
+        // 从缓存决定控件模式——后台已起播时不会调 playCurrent，必须在这里直接命中
+        String key = currentKey();
+        if (cachedVodType(key)) setupVodControls(Channels.ALL.get(playing).name);
+        else clearVodControls();
+        if (!key.equals(streamKey)) playCurrent();
         root.requestFocus();
     }
 
@@ -1212,13 +1352,23 @@ public class MainActivity extends Activity {
 
     private final Runnable hideOverlay = new Runnable() {
         public void run() {
+            if (vodMode) {
+                // 暂停页不自动收起；其余覆盖层收起并复位三态
+                if (!overlay.isVodPaused()) {
+                    overlay.closeVodOverlays();
+                    overlay.setVodPreview(-1, 0);
+                    overlay.hide();
+                }
+                return;
+            }
             if (playerMode && !controlHudOpen && !listSheetOpen && !epgSheetOpen
                     && !guideSheetOpen && !channelSheetOpen) overlay.hide();
         }
     };
 
     private void bumpOverlay() {
-        overlay.show();
+        // VOD：控件默认隐藏，只由 menu/左右键/确定键主动呼出，不被播放回调自动点亮
+        if (!vodMode) overlay.show();
         ui.removeCallbacks(hideOverlay);
         // V10.15：取流失败（Diag.err 非空）时错误层常驻，不得自动淡出，
         // 否则用户看到的就是停留在旧帧上的花屏。
@@ -1936,10 +2086,10 @@ public class MainActivity extends Activity {
                 if (msg != null) msg.show("后台更新完成 · " + count + " 路");
                 String bound = PlaylistRepo.takeBoundEpg();
                 if (bound.length() > 0) refreshEpg();
-                // V10.50：更新后静默后台测速（开关开启时）
+                // V10.50：更新后静默后台测速（V10.61 延后到 4s，避开更新高峰）
                 if (Prefs.speedCheck()) ui.postDelayed(new Runnable() {
                     public void run() { startSpeedCheckCurrent(true); }
-                }, 1500L);
+                }, 4000L);
             }
         });
     }
@@ -1953,9 +2103,10 @@ public class MainActivity extends Activity {
         if (Sources.isBuiltinUrl(p.url)) return;   // 内置官方不测速
         String tag = StreamCheck.listTag(p.url);
         if (StreamCheck.lastCheckAt(tag) > 0) return;   // 已有结果，不重复测
+        // V10.61 高占用优化：启动测速延后到 6s，避开起播与 EPG 预热高峰，防止低端机 CPU 打满 ANR
         ui.postDelayed(new Runnable() {
             public void run() { startSpeedCheckCurrent(true); }
-        }, 300L);
+        }, 6000L);
     }
 
     /** V10.50：对当前生效播放列表做后台测速（silent=true 不弹过程提示）。 */
@@ -2250,6 +2401,12 @@ public class MainActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         if (e.getAction() == KeyEvent.ACTION_UP) {
+            // VOD 左右键松手：提交粗扫 EXACT Seek / 判定点按步进
+            if (vodMode && (e.getKeyCode() == KeyEvent.KEYCODE_DPAD_LEFT
+                    || e.getKeyCode() == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+                if (scrubber != null) scrubber.onRelease();
+                return true;
+            }
             // V10.44：设置分组管理里短按“确定”在松键时立即改名（长按则已转为移动模式）
             if (screen == S_SET && settings != null) settings.onKeyUp(e.getKeyCode());
             return super.dispatchKeyEvent(e);
@@ -2262,6 +2419,11 @@ public class MainActivity extends Activity {
 
         // VOD POC：点播模式独立按键路由，完全不进直播逻辑。
         if (vodMode) {
+            // NuvioTV onUserInteraction：暂停态用户操作时重置 meta 页定时器
+            if (overlay != null && overlay.isVodPaused() && !overlay.vodMetaOpen()) {
+                ui.removeCallbacks(vodMetaTimer);
+                ui.postDelayed(vodMetaTimer, 5000L);
+            }
             if (handleVodKey(c, e)) return true;
             return super.dispatchKeyEvent(e);
         }
@@ -2319,6 +2481,46 @@ public class MainActivity extends Activity {
         return true;
     }
 
+    /** 直播播放页左右键：EPG 时移/回看跳转。dir=-1 后退到上一节目，dir=+1 前进到下一节目。 */
+    private void playerTimeshift(int dir, int rep) {
+        if (rep > 0) return;   // 长按不连续跳，避免一按到底
+        Channels.Ch ch = playingChannel();
+        if (ch == null) return;
+        List<EpgRepo.Program> l = EpgRepo.cached(ch.key);
+        long now = System.currentTimeMillis() / 1000L;
+        if (l == null || l.isEmpty()) {
+            toast(dir > 0 ? "前进（暂无节目单）" : "后退（暂无节目单）");
+            return;
+        }
+        EpgRepo.Program cur = EpgRepo.now(ch.key);
+        int idx = -1;
+        if (cur != null) {
+            for (int i = 0; i < l.size(); i++) if (l.get(i).start == cur.start && l.get(i).end == cur.end) { idx = i; break; }
+        }
+        if (idx < 0) {
+            for (int i = 0; i < l.size(); i++) if (l.get(i).start <= now && now < l.get(i).end) { idx = i; break; }
+        }
+        int target = idx + dir;
+        if (target < 0 || target >= l.size()) {
+            toast(dir > 0 ? "已到最新节目" : "已到最早可回看节目");
+            return;
+        }
+        EpgRepo.Program p = l.get(target);
+        if (p.end <= now) {
+            // 已结束节目 → 回看
+            if (PlaylistRepo.custom(ch.key)) {
+                if (ch.catchup.length() > 0) playReplayCustom(ch, p.start, p.end);
+                else toast("该第三方源未提供回看（catchup）");
+            } else playReplay(ch, p.start, p.end);
+        } else {
+            // 正在播出或未来 → 回到实时直播
+            paused = false;
+            playCurrent();
+            overlay.show(); bumpOverlay();
+            toast("回到实时直播 · " + p.title);
+        }
+    }
+
     private boolean handlePlayerKey(int c, KeyEvent e) {
         // 弹出面板优先消费按键
         if (controlHudOpen) { controlHud.handleKey(c, e); return true; }
@@ -2329,17 +2531,42 @@ public class MainActivity extends Activity {
         }
         if (listSheetOpen) { listSheet.handleKey(c, null); return true; }
         if (epgSheetOpen) { epgSheet.handleKey(c, null); return true; }
+        // menu 透明弹窗：上下选择、确定进入对应入口、返回/menu 关闭
+        if (overlay.playerMenuOpen()) {
+            int rep = e == null ? 0 : e.getRepeatCount();
+            switch (c) {
+                case KeyEvent.KEYCODE_DPAD_UP:
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                    if (rep == 0) overlay.movePlayerMenuSel(-1);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                    if (rep == 0) overlay.movePlayerMenuSel(1);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_CENTER:
+                case KeyEvent.KEYCODE_ENTER:
+                case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                    int sel = overlay.playerMenuSel();
+                    overlay.closePlayerMenu();
+                    if (sel == 0) openChannelSheet(); else openGuideSheet();
+                    return true;
+                case KeyEvent.KEYCODE_BACK:
+                case KeyEvent.KEYCODE_MENU:
+                    overlay.closePlayerMenu(); return true;
+                default: return true;
+            }
+        }
+        int rep = e == null ? 0 : e.getRepeatCount();
         switch (c) {
             case KeyEvent.KEYCODE_DPAD_UP:
                 paused = false; zap(-1); return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
                 paused = false; zap(1); return true;
-            // V10.28：左键播放控件 HUD（线路/分辨率在播放 HUD 基础上配置），
-            //         右键频道列表——复用首页 ChannelScreen 同一 HUD，焦点在「全部」当前频道。
+            // 左右键：EPG 时移/回看跳转（与 VOD 进度调节交互一致）；长按快进快退
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                openControlHud(); return true;
+                playerTimeshift(-1, rep); return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                openChannelSheet(); return true;
+                playerTimeshift(1, rep); return true;
             case KeyEvent.KEYCODE_VOLUME_UP:
                 adjustVolume(1); return true;
             case KeyEvent.KEYCODE_VOLUME_DOWN:
@@ -2351,13 +2578,14 @@ public class MainActivity extends Activity {
                     playErr = 0; Diag.reset(); paused = false; playCurrent();
                     return true;
                 }
-                // 暂停＝冻结帧；再按＝重新拉实时流
-                togglePause();
+                // 确定键呼出/收起控件层（保持显示频道信息）
+                if (overlay.overlayVisible()) overlay.hide();
+                else { overlay.show(); bumpOverlay(); }
                 return true;
             case KeyEvent.KEYCODE_INFO:
                 openQualityPicker(); return true;
             case KeyEvent.KEYCODE_MENU:
-                openGuideSheet(); return true;
+                overlay.show(); overlay.openPlayerMenu(); return true;
             default:
                 return true;
         }
@@ -2409,21 +2637,120 @@ public class MainActivity extends Activity {
         }
     };
 
-    /* ============ VOD 阶段0 POC：点播调试模式（--es vodurl） ============ */
+    /* ============ 当前活跃播放器操作（直播/影视共用同一实例） ============ */
+    /** 返回当前内核正在播放的 Media3Player（null=非Media3）。 */
+    private Media3Player media3Now() {
+        return activeCore(currentKey()) == Prefs.CORE_MEDIA3 ? media3 : null;
+    }
+    private void activeSeekBy(long deltaMs) {
+        try {
+            Media3Player m = media3Now();
+            if (m != null) { m.seekTo(Math.max(0, m.position() + deltaMs)); return; }
+            if (activeCore(currentKey()) == Prefs.CORE_IJK && soft != null) {
+                soft.seekToMs(Math.max(0, soft.position() + deltaMs)); return;
+            }
+            video.seekTo(Math.max(0, video.getCurrentPosition() + (int) deltaMs));
+        } catch (Throwable ignore) {}
+    }
+    private boolean activeIsPlaying() {
+        try {
+            Media3Player m = media3Now();
+            if (m != null) return m.isPlaying();
+            if (activeCore(currentKey()) == Prefs.CORE_IJK && soft != null) return soft.isPlaying();
+            return video.isPlaying();
+        } catch (Throwable t) { return false; }
+    }
+    private void activePause() {
+        try {
+            Media3Player m = media3Now();
+            if (m != null) { m.pause(); return; }
+            if (activeCore(currentKey()) == Prefs.CORE_IJK && soft != null) { soft.pause(); return; }
+            video.pause();
+        } catch (Throwable ignore) {}
+    }
+    private void activeResume() {
+        try {
+            Media3Player m = media3Now();
+            if (m != null) { m.start(); return; }
+            if (activeCore(currentKey()) == Prefs.CORE_IJK && soft != null) { soft.start(); return; }
+            video.start();
+        } catch (Throwable ignore) {}
+    }
+    private long activePosition() {
+        try {
+            Media3Player m = media3Now();
+            if (m != null) return m.position();
+            if (activeCore(currentKey()) == Prefs.CORE_IJK && soft != null) return soft.position();
+            return video.getCurrentPosition();
+        } catch (Throwable t) { return 0; }
+    }
+    private long activeDuration() {
+        try {
+            Media3Player m = media3Now();
+            if (m != null) return m.duration();
+            if (activeCore(currentKey()) == Prefs.CORE_IJK && soft != null) return soft.durationMs();
+            return video.getDuration();
+        } catch (Throwable t) { return 0; }
+    }
+
+    /* ============ 影视流：只切控件显示，播放器实例与直播共用 ============ */
+
+    /** 影视流控件模式：VOD 进度条/快进快退/暂停/片头片尾；播放器不重建。 */
+    private void setupVodControls(String name) {
+        if (scrubber != null) scrubber.cancel();   // 换台：停掉上一频道可能残留的预览
+        ui.removeCallbacks(vodSeekHide); ui.removeCallbacks(vodMetaTimer);
+        overlay.setVodPreview(-1, 0);
+        overlay.closeVodOverlays();
+        vodMode = true;
+        overlay.setVodMode(true);
+        overlay.setVodTitle(name == null || name.length() == 0 ? "VOD 点播" : name);
+        overlay.setVodSpeed(1f);
+        overlay.setVodPaused(false);
+        overlay.hide();   // 默认只有画面，控件由 menu/左右键/确定键触发
+    }
+
+    /** 切回直播流：恢复正常控件，播放器不变。 */
+    private void clearVodControls() {
+        if (scrubber != null) scrubber.cancel();
+        ui.removeCallbacks(vodSeekHide); ui.removeCallbacks(vodMetaTimer);
+        overlay.setVodPreview(-1, 0);
+        overlay.setVodPaused(false);
+        overlay.closeVodOverlays();
+        if (!vodMode) return;
+        vodMode = false;
+        replayUi = false;
+        overlay.setReplayMode(false);
+        overlay.setVodMode(false);
+        overlay.show();
+    }
+
+    /* ============ VOD 调试入口（--es vodurl）：仍走独立实例，仅调试用 ============ */
 
     private void enterVodMode(String url, String name) {
+        enterVodMode(url, name, null, Prefs.thirdCore());
+    }
+
+    /** 影视流 VOD 播放：core 指定内核（系统/IJK/Media3），headers 为直连请求头。 */
+    private void enterVodMode(String url, String name, String headers, int core) {
         vodMode = true;
+        // 换台重入：先释放旧 VodPlayer 并移除其 View，避免多个播放器 View 叠加抢占 surface。
+        if (vodPlayer != null) { try { vodPlayer.close(); } catch (Throwable ignore) {} vodPlayer = null; }
+        if (vodView != null) { try { root.removeView(vodView); } catch (Throwable ignore) {} vodView = null; }
         // VOD 模式：停掉直播播放器与代理，隐藏直播页面；复用同一个 PlayerOverlay
         // 显示进度条与倍速/跳片头/跳片尾 chip（不再新建 HUD 窗口）。
-        try { video.setVisibility(View.GONE); } catch (Throwable ignore) {}
-        if (soft != null) try { soft.setVisibility(View.GONE); } catch (Throwable ignore) {}
-        if (media3 != null) try { media3.setVisibility(View.GONE); } catch (Throwable ignore) {}
+        // ★ 必须真正 stop 直播三内核，只 GONE 不停会让直播 Media3 与 VOD Media3
+        // 两个解码器实例并存 → ion OOM → MediaCodecVideoRenderer error → 有声音无画面。
+        try { video.stopPlayback(); video.setVisibility(View.GONE); } catch (Throwable ignore) {}
+        if (soft != null) try { soft.stop(); soft.setVisibility(View.GONE); } catch (Throwable ignore) {}
+        if (media3 != null) try { media3.stop(); media3.setVisibility(View.GONE); } catch (Throwable ignore) {}
+        streamKey = "";   // 防止直播 watchdog 误以为还在播、触发 playCurrent 重启直播内核
         try { home.setVisibility(View.GONE); } catch (Throwable ignore) {}
         try { chScreen.setVisibility(View.GONE); } catch (Throwable ignore) {}
         try { guide.setVisibility(View.GONE); } catch (Throwable ignore) {}
         try { settings.setVisibility(View.GONE); } catch (Throwable ignore) {}
 
         vodPlayer = new VodPlayer(this);
+        vodPlayer.setCore(core);   // 影视流按当前设置的内核播放（系统/IJK/Media3 均可）
         vodPlayer.setListener(new VodPlayer.Listener() {
             public void onPrepared(int w, int h) { Diag.step("VOD onPrepared " + w + "x" + h); }
             public void onFirstFrame() { Diag.step("VOD 首帧上屏"); }
@@ -2432,10 +2759,11 @@ public class MainActivity extends Activity {
             public void onError(String message) { Diag.fail(message, null); toast(message); }
         });
         String key = "vod_" + Integer.toHexString(url.hashCode());
-        vodPlayer.open(key, url, null);
+        vodPlayer.open(key, url, headers);
         // 播放器 View 必须 attach 到窗口才有 surface；加在 overlay 之下（index 0）。
         android.view.View vv = vodPlayer.getView();
         if (vv != null) {
+            vodView = vv;
             root.addView(vv, 0, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
@@ -2444,82 +2772,330 @@ public class MainActivity extends Activity {
         overlay.setVodTitle(name == null || name.length() == 0 ? "VOD 点播" : name);
         overlay.setVodSpeed(1f);
         overlay.setVisibility(View.VISIBLE);   // 初始为 GONE，show() 不会改 visibility
-        overlay.show();
+        overlay.hide();   // 进入播放默认只有画面，控件需触发(menu/触摸)才显示
         playerMode = false;   // 走独立的 handleVodKey，不进直播 handlePlayerKey
         Diag.step("VOD POC 模式启动（复用 PlayerOverlay）：" + url);
     }
 
-    /** VOD 模式按键：左右 seek、上下切焦点、确定暂停/切 chip、返回退出。 */
+    /** VOD 遥控（对齐 NuvioTV 三态 + meta/info 页）。 */
     private boolean handleVodKey(int c, KeyEvent e) {
-        if (vodPlayer == null) return false;
+        if (vodPlayer == null && !vodMode) return false;
         int rep = e == null ? 0 : e.getRepeatCount();
+
+        // ===== 倍速选择列表：上下选择、确定应用、返回关闭 =====
+        if (overlay.vodSpeedOpen()) {
+            switch (c) {
+                case KeyEvent.KEYCODE_DPAD_UP:
+                    overlay.moveVodSpeedSel(-1); return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                    overlay.moveVodSpeedSel(1); return true;
+                case KeyEvent.KEYCODE_DPAD_CENTER:
+                case KeyEvent.KEYCODE_ENTER:
+                case KeyEvent.KEYCODE_NUMPAD_ENTER: {
+                    float sp = overlay.vodSpeedSelValue();
+                    if (vodPlayer != null) vodPlayer.setSpeed(sp); else activeSetSpeed(sp);
+                    overlay.setVodSpeed(sp);
+                    overlay.closeVodSpeedList();
+                    toast("播放速度 " + sp + "x");
+                    return true;
+                }
+                case KeyEvent.KEYCODE_BACK:
+                case KeyEvent.KEYCODE_MENU:
+                    overlay.closeVodSpeedList(); return true;
+                default: return true;
+            }
+        }
+
+        // ===== 媒体信息占位页：任意键关闭 =====
+        if (overlay.vodInfoOpen()) {
+            if (c != KeyEvent.KEYCODE_BACK) { overlay.toggleVodInfo(); }
+            else overlay.toggleVodInfo();
+            return true;
+        }
+
+        // ===== 暂停超时 meta 信息页：确定/播放键恢复，其他键回到控件层 =====
+        if (overlay.vodMetaOpen()) {
+            switch (c) {
+                case KeyEvent.KEYCODE_DPAD_CENTER:
+                case KeyEvent.KEYCODE_ENTER:
+                case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                case KeyEvent.KEYCODE_MEDIA_PLAY:
+                    toggleVodPause();              // 恢复播放
+                    return true;
+                default:
+                    ui.removeCallbacks(vodMetaTimer);
+                    overlay.closeVodMeta();
+                    overlay.openVodControls(1);    // 回控件层，焦点在播放/暂停
+                    overlay.show();
+                    return true;
+            }
+        }
+
+        // ===== 完整控件层：二维焦点（进度条在上，按钮行在下）=====
+        if (overlay.vodControlsOpen()) {
+            if (overlay.vodProgressFocused()) {
+                // 进度条焦点：左右直接调进度（保持控件层，不切快进覆盖层）；上下回到此前按钮
+                switch (c) {
+                    case KeyEvent.KEYCODE_DPAD_LEFT:
+                        seekScrubber().onKey(-1, rep); return true;
+                    case KeyEvent.KEYCODE_DPAD_RIGHT:
+                        seekScrubber().onKey(1, rep); return true;
+                    case KeyEvent.KEYCODE_DPAD_UP:
+                    case KeyEvent.KEYCODE_DPAD_DOWN:
+                        overlay.vodFocusFromProgress(); bumpOverlay(); return true;
+                    case KeyEvent.KEYCODE_DPAD_CENTER:
+                    case KeyEvent.KEYCODE_ENTER:
+                    case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                        toggleVodPause(); return true;
+                    case KeyEvent.KEYCODE_BACK:
+                    case KeyEvent.KEYCODE_MENU:
+                        overlay.closeVodOverlays(); overlay.hide(); return true;
+                    default: break;
+                }
+            } else {
+                // 按钮行焦点：左右水平移动；上移到进度条（记住来路）；下移隐藏控件
+                switch (c) {
+                    case KeyEvent.KEYCODE_DPAD_LEFT:
+                    case KeyEvent.KEYCODE_DPAD_RIGHT: {
+                        int n = overlay.vodItemCount();   // 1(进度条)+按钮项数
+                        int f = overlay.vodFocus();
+                        if (f < 1) f = 1;
+                        if (c == KeyEvent.KEYCODE_DPAD_LEFT) f = Math.max(1, f - 1);
+                        else f = Math.min(n - 1, f + 1);
+                        overlay.vodFocus(f); bumpOverlay(); return true;
+                    }
+                    case KeyEvent.KEYCODE_DPAD_UP:
+                        overlay.vodFocusToProgress(); bumpOverlay(); return true;
+                    case KeyEvent.KEYCODE_DPAD_DOWN:
+                        overlay.closeVodOverlays(); overlay.hide(); return true;
+                    case KeyEvent.KEYCODE_DPAD_CENTER:
+                    case KeyEvent.KEYCODE_ENTER:
+                    case KeyEvent.KEYCODE_NUMPAD_ENTER: {
+                        int id = overlay.vodFocusId();
+                        // 长按倍速按钮(3) → 回 1.0x；短按 → 弹倍速列表
+                        if (id == 3 && rep > 0) {
+                            if (vodPlayer != null) vodPlayer.setSpeed(1f); else activeSetSpeed(1f);
+                            overlay.setVodSpeed(1f);
+                            toast("播放速度 1.0x");
+                            return true;
+                        }
+                        if (id >= 0) handleVodChip(id);
+                        return true;
+                    }
+                    case KeyEvent.KEYCODE_MENU:
+                    case KeyEvent.KEYCODE_BACK:
+                        if (overlay.vodMoreOpen()) { overlay.toggleVodMore(false); return true; }
+                        overlay.closeVodOverlays(); overlay.hide(); return true;
+                    default: break;
+                }
+            }
+        }
+
+        // ===== 快进覆盖层：左右继续 preview，松手 commit =====
+        if (overlay.vodSeekOpen()) {
+            switch (c) {
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                    seekScrubber().onKey(-1, rep); return true;
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                    seekScrubber().onKey(1, rep); return true;
+                case KeyEvent.KEYCODE_DPAD_CENTER:
+                case KeyEvent.KEYCODE_ENTER:
+                case KeyEvent.KEYCODE_MENU:
+                case KeyEvent.KEYCODE_BACK:
+                    if (scrubber != null && scrubber.previewing()) scrubber.onRelease();
+                    overlay.closeVodOverlays(); overlay.hide();
+                    return true;
+                default: break;
+            }
+        }
+
+        // ===== 纯播放态（无覆盖层）=====
         switch (c) {
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                // 短按=后退一步(10s)；长按=快退(每 repeat 累加 30s)
-                vodPlayer.seekBy(rep > 0 ? -30000L : -10000L);
-                overlay.vodCenterFocus(0); return true;
+                overlay.show(); overlay.openVodSeek(); seekScrubber().onKey(-1, rep); return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                // 短按=前进一步(10s)；长按=快进(每 repeat 累加 30s)
-                vodPlayer.seekBy(rep > 0 ? 30000L : 10000L);
-                overlay.vodCenterFocus(2); return true;
+                overlay.show(); overlay.openVodSeek(); seekScrubber().onKey(1, rep); return true;
             case KeyEvent.KEYCODE_DPAD_UP:
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                // 上下键：切换底部图标行焦点
-                int cur = overlay.vodFocus();
-                int count = overlay.vodItemCount();
-                overlay.vodFocus((cur + (c == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : count - 1)) % count);
-                overlay.vodCenterFocus(-1); return true;
+                overlay.show(); overlay.openVodControls(1); bumpOverlay(); return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                // 确定键：切换播放/暂停（不依赖焦点位置，符合电视遥控器直觉）
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
                 toggleVodPause(); return true;
-            case KeyEvent.KEYCODE_MENU:
-                if (overlay.vodMoreOpen()) overlay.toggleVodMore(false);
-                else handleVodChip(3); // 菜单键快捷切倍速
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+                if (vodPlayer != null ? !vodPlayer.isPlaying() : !activeIsPlaying()) toggleVodPause();
                 return true;
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                if (vodPlayer != null ? vodPlayer.isPlaying() : activeIsPlaying()) toggleVodPause();
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                overlay.show(); overlay.openVodSeek(); seekScrubber().onKey(1, rep); return true;
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+                overlay.show(); overlay.openVodSeek(); seekScrubber().onKey(-1, rep); return true;
+            case KeyEvent.KEYCODE_INFO:
+                overlay.show(); overlay.toggleVodInfo(); return true;
+            case KeyEvent.KEYCODE_MENU:
+                overlay.show(); overlay.openVodControls(1); bumpOverlay(); return true;
             case KeyEvent.KEYCODE_BACK:
-                if (overlay.vodMoreOpen()) { overlay.toggleVodMore(false); return true; }
-                finish(); return true;
+                exitVod(); return true;
             default:
                 return false;
         }
     }
 
-    /** VOD 播放/暂停切换（真 pause，不重新拉流）。 */
+    /** VOD 退出：原路返回（从哪进回哪，默认首页），与直播 exitPlayer 一致。 */
+    private void exitVod() {
+        if (scrubber != null) { scrubber.cancel(); scrubber = null; }
+        ui.removeCallbacks(vodSeekHide); ui.removeCallbacks(vodMetaTimer);
+        overlay.setVodPreview(-1, 0);
+        overlay.setVodPaused(false);
+        overlay.closeVodOverlays();
+        if (vodPlayer != null) { try { vodPlayer.close(); } catch (Throwable ignore) {} vodPlayer = null; }
+        if (vodView != null) { try { root.removeView(vodView); } catch (Throwable ignore) {} vodView = null; }
+        vodMode = false;
+        replayUi = false;
+        overlay.setReplayMode(false);
+        overlay.setVodMode(false);
+        overlay.setVisibility(View.GONE);
+        playerMode = false;
+        screen = -1;
+        showScreen(prevScreen >= 0 ? prevScreen : S_HOME);
+    }
+
+    /** 画面比例：0原始 1拉伸 2适应 3填充（作用于系统 VideoView；其它内核占位提示）。 */
+    private void applyAspectMode(int mode) {
+        try {
+            if (activeCore(currentKey()) == Prefs.CORE_SYSTEM && video != null) {
+                // VideoView 不公开 scaling API：反射取内部 MediaPlayer 设置缩放模式
+                java.lang.reflect.Field f = android.widget.VideoView.class.getDeclaredField("mMediaPlayer");
+                f.setAccessible(true);
+                android.media.MediaPlayer mp = (android.media.MediaPlayer) f.get(video);
+                if (mp != null) {
+                    mp.setVideoScalingMode(mode == 1
+                            ? android.media.MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+                            : android.media.MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT);
+                }
+            }
+        } catch (Throwable ignore) {}
+    }
+
+    /** 暂停 5s 无操作后显示 meta 信息页（NuvioTV schedulePauseOverlay）。 */
+    private final Runnable vodMetaTimer = new Runnable() {
+        public void run() {
+            if (overlay != null && overlay.isVodPaused() && !overlay.vodMetaOpen()) {
+                overlay.openVodMeta();   // 焦点在 meta 页，等待确定键恢复
+            }
+        }
+    };
+
+    /** 暂停/恢复；暂停先显示控件层（可调进度），5s 后转 meta 页。 */
     private void toggleVodPause() {
-        if (vodPlayer == null) return;
-        boolean nowPlaying = vodPlayer.isPlaying();
-        if (nowPlaying) vodPlayer.pause(); else vodPlayer.resume();
-        overlay.setVodPaused(nowPlaying);
+        boolean nowPlaying = vodPlayer != null ? vodPlayer.isPlaying() : activeIsPlaying();
+        ui.removeCallbacks(vodMetaTimer);
+        if (nowPlaying) {
+            if (vodPlayer != null) vodPlayer.pause(); else activePause();
+            overlay.setVodPaused(true);
+            overlay.closeVodOverlays();
+            overlay.openVodControls(1);   // 暂停先出控件层，焦点在播放/暂停
+            overlay.show();
+            ui.postDelayed(vodMetaTimer, 5000L);
+        } else {
+            if (vodPlayer != null) vodPlayer.resume(); else activeResume();
+            overlay.setVodPaused(false);
+            overlay.closeVodOverlays();
+            overlay.hide();
+        }
+    }
+
+    /* ===== VOD 粗扫/微调状态机（UI 时钟预览与真实 Seek 解耦） ===== */
+    private SeekScrubber scrubber;
+    /** NuvioTV：快进覆盖层松手后 1.5s 自动收起。 */
+    private final Runnable vodSeekHide = new Runnable() {
+        public void run() {
+            if (overlay != null && overlay.vodSeekOpen() && !overlay.isVodPaused()) {
+                overlay.closeVodOverlays();
+                overlay.hide();
+            }
+        }
+    };
+    private SeekScrubber seekScrubber() {
+        if (scrubber == null) scrubber = new SeekScrubber(new SeekScrubber.Cb() {
+            public long basePosition() { return vodPlayer != null ? vodPlayer.position() : activePosition(); }
+            public long duration() { return vodPlayer != null ? vodPlayer.duration() : activeDuration(); }
+            public void onPreview(long pos, long dur) {
+                ui.removeCallbacks(vodSeekHide); ui.removeCallbacks(vodMetaTimer);
+                overlay.show(); overlay.setVodPreview(pos, dur);
+            }
+            public void onCommit(long target) {
+                vodSeekTo(target);                 // 松手一次性精确 Seek
+                overlay.setVodPreview(-1, 0);      // 恢复正常进度显示
+                ui.removeCallbacks(vodSeekHide); ui.removeCallbacks(vodMetaTimer);
+                ui.postDelayed(vodSeekHide, 1500); // 快进层短暂停留后收起
+            }
+        });
+        return scrubber;
+    }
+
+    /** seek：调试独立实例用 vodPlayer；共用模式操作当前活跃播放器。 */
+    private void vodSeek(long delta) {
+        if (vodPlayer != null) vodPlayer.seekBy(delta);
+        else activeSeekBy(delta);
+    }
+    private void vodSeekTo(long ms) {
+        if (vodPlayer != null) { long d = vodPlayer.duration(); vodPlayer.seekBy(ms - vodPlayer.position()); }
+        else {
+            Media3Player m = media3Now();
+            if (m != null) m.seekTo(ms);
+            else if (activeCore(currentKey()) == Prefs.CORE_IJK && soft != null) soft.seekToMs(ms);
+            else video.seekTo((int) ms);
+        }
+    }
+    private float activeSpeed() {
+        try {
+            Media3Player m = media3Now();
+            if (m != null) return m.speed();
+            if (activeCore(currentKey()) == Prefs.CORE_IJK && soft != null) return soft.speed();
+            return 1f;
+        } catch (Throwable t) { return 1f; }
+    }
+    private void activeSetSpeed(float s) {
+        try {
+            Media3Player m = media3Now();
+            if (m != null) { m.setSpeed(s); return; }
+            if (activeCore(currentKey()) == Prefs.CORE_IJK && soft != null) { soft.setSpeed(s); return; }
+            // 系统内核 API23 倍速由 SystemCore 反射；共用模式用 VideoView 无直接入口，忽略
+        } catch (Throwable ignore) {}
     }
 
     /** VOD 控件 id → 动作。核心能力真实现；内容类(字幕/音轨/来源/剧集)为阶段占位。 */
     private void handleVodChip(int id) {
-        if (vodPlayer == null) return;
+        if (vodPlayer == null && !vodMode) return;
         switch (id) {
-            case 0: { // 暂停/播放
-                boolean nowPlaying = vodPlayer.isPlaying();
-                if (nowPlaying) vodPlayer.pause(); else vodPlayer.resume();
-                overlay.setVodPaused(nowPlaying);
+            case 0: toggleVodPause(); break;             // 暂停/播放
+            case 1: vodSeek(-10000L); break;             // 快退10s
+            case 2: vodSeek(10000L); break;              // 快进10s
+            case 3: { // 播放速度：弹出倍速选择列表（NuvioTV SpeedSelectionDialog）
+                float curSpeed = vodPlayer != null ? vodPlayer.speed() : activeSpeed();
+                overlay.openVodSpeedList(curSpeed);
                 break;
             }
-            case 1: vodPlayer.seekBy(-10000L); break;   // 快退10s
-            case 2: vodPlayer.seekBy(10000L); break;    // 快进10s
-            case 3: { // 播放速度
-                float[] speeds = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
-                float curSpeed = vodPlayer.speed();
-                int idx = 2;
-                for (int i = 0; i < speeds.length; i++) if (Math.abs(speeds[i] - curSpeed) < 0.01f) idx = i;
-                float next = speeds[(idx + 1) % speeds.length];
-                vodPlayer.setSpeed(next);
-                overlay.setVodSpeed(next);
+            case 16: { // 画面比例：原始/拉伸/适应/填充
+                int mode = overlay.cycleAspect();
+                applyAspectMode(mode);
+                toast("画面比例 " + overlay.aspectName());
                 break;
             }
-            case 4: vodPlayer.skipToIntro(); break;    // 跳过片头
-            case 5: vodPlayer.skipToOutro(); break;    // 跳过片尾
+            case 4: vodSeekTo(0); break;                // 跳过片头
+            case 5: {                                   // 跳过片尾
+                long d = vodPlayer != null ? vodPlayer.duration() : activeDuration();
+                vodSeekTo(d > 30000L ? d - 30000L : 0);
+                break;
+            }
+            case 10: // 媒体信息：占位页面
+                overlay.show(); overlay.toggleVodInfo(); break;
             case 6:  // 剧集
-            case 10: // 媒体信息
             case 11: // 网络质量
             case 12: // 字幕
             case 13: // 音轨
@@ -2545,8 +3121,63 @@ public class MainActivity extends Activity {
         }
     }
 
+    /* ==================== ANR 自检（V10.61） ====================
+     * 设备无 root 读不到 /data/anr/traces.txt：独立守护线程定期 ping 主线程，
+     * 若主线程长时间无响应，直接把主线程栈打到 logcat，定位卡死点。 */
+    private volatile long anrPingAt = 0L;
+    private volatile boolean anrWatchRunning = false;
+    private Thread anrWatchThread;
+
+    private void startAnrWatch() {
+        if (anrWatchRunning) return;
+        anrWatchRunning = true;
+        anrPingAt = System.currentTimeMillis();
+        anrWatchThread = new Thread(new Runnable() {
+            public void run() {
+                while (anrWatchRunning) {
+                    try { Thread.sleep(5000L); } catch (InterruptedException ignore) { break; }
+                    long now = System.currentTimeMillis();
+                    // 主线程超过 15s 未响应 ping → 疑似 ANR，打栈
+                    if (now - anrPingAt > 15_000L) {
+                        Diag.log("ANR 自检：主线程 " + (now - anrPingAt) + "ms 未响应，dump 线程栈");
+                        dumpThreadStacks();
+                        anrPingAt = now;   // 重置避免刷屏
+                        continue;
+                    }
+                    ui.post(new Runnable() {
+                        public void run() { anrPingAt = System.currentTimeMillis(); }
+                    });
+                }
+            }
+        }, "anr-watch");
+        anrWatchThread.setDaemon(true);
+        anrWatchThread.start();
+    }
+
+    private static void dumpThreadStacks() {
+        try {
+            Map<Thread, StackTraceElement[]> all = Thread.getAllStackTraces();
+            for (Map.Entry<Thread, StackTraceElement[]> e : all.entrySet()) {
+                Thread t = e.getKey();
+                String name = t.getName();
+                // 只打主线程与关键工作线程，避免日志爆炸
+                if (!"main".equals(name) && !name.contains("speed") && !name.contains("pool")
+                        && !name.contains("epg") && !name.contains("OkHttp")) continue;
+                StringBuilder sb = new StringBuilder("ANR 栈 [" + name + " state=" + t.getState() + "] ");
+                StackTraceElement[] st = e.getValue();
+                int n = Math.min(st == null ? 0 : st.length, 18);
+                for (int i = 0; i < n; i++) sb.append(st[i].toString()).append(" | ");
+                Diag.log(sb.toString());
+            }
+        } catch (Throwable t) {
+            Diag.log("ANR 栈 dump 失败：" + t.getMessage());
+        }
+    }
+
     protected void onDestroy() {
         super.onDestroy();
+        anrWatchRunning = false;
+        if (scrubber != null) { scrubber.cancel(); scrubber = null; }
         if (vodPlayer != null) { vodPlayer.close(); vodPlayer = null; }
         ui.removeCallbacksAndMessages(null);
         LiveProxy.setH5eNotice(null);

@@ -58,6 +58,7 @@ final class SettingsScreen extends Screen {
     /** V10.48：设置主页左右分栏——左栏分组导航，右栏该分组的子菜单。 */
     private int mainGroup = 0;          // 当前分组索引（对应 HEADER 顺序）
     private boolean mainLeft = false;   // true=焦点在左栏分组，false=焦点在右栏菜单项
+    private float mainScroll = 0;       // 右栏子菜单滚动偏移（长列表底部不遮挡）
 
     private int sel = 0;
     /** V10.55：源管理页（管理播放列表 / 管理电视指南）整体滚动偏移，源行与按钮一起滚。 */
@@ -490,6 +491,8 @@ final class SettingsScreen extends Screen {
             Item h = items.get(i);
             if (h.kind == HEADER && h.group == mainGroup) { curTitle = h.title; break; }
         }
+        float viewTop = contentTop;
+        float viewBot = panelBottom - Ui.dpf(12);
         float ry = contentTop + Ui.dpf(4);
         c.drawText(curTitle, menuX + Ui.dpf(2), ry + Ui.dpf(10), tH2);
         ry += Ui.dpf(20);
@@ -500,8 +503,15 @@ final class SettingsScreen extends Screen {
             if (items.get(idx).group == mainGroup) groupItems.add(idx);
         }
         float rh = Ui.dpf(ROW_H);
+        float contentBot = ry + groupItems.size() * rh;
+        float maxScroll = Math.max(0f, contentBot - viewBot);
+        if (mainScroll > maxScroll) mainScroll = maxScroll;
+        if (mainScroll < 0) mainScroll = 0;
+
+        int clipSave = c.save();
+        c.clipRect(menuX - Ui.dpf(2), viewTop, menuX + menuW + Ui.dpf(2), viewBot);
         if (!groupItems.isEmpty())
-            Ui.rr(c, menuX, ry, menuX + menuW, ry + groupItems.size() * rh, Ui.dpf(10), pCard);
+            Ui.rr(c, menuX, ry - mainScroll, menuX + menuW, contentBot - mainScroll, Ui.dpf(10), pCard);
 
         int focusedItem = -1;
         if (focusIdx >= 0 && focusIdx < focusables.size()) focusedItem = focusables.get(focusIdx);
@@ -509,7 +519,7 @@ final class SettingsScreen extends Screen {
         for (int k = 0; k < groupItems.size(); k++) {
             int i = groupItems.get(k);
             Item it = items.get(i);
-            float y = ry + k * rh;
+            float y = ry + k * rh - mainScroll;
             boolean f = hasFocus() && !mainLeft && i == focusedItem;
             if (f) Ui.rr(c, menuX, y, menuX + menuW, y + rh, Ui.dpf(10), pRowF);
             if (k > 0)
@@ -552,7 +562,9 @@ final class SettingsScreen extends Screen {
 
         // V10.59/T2：关于项目文本直接显示在「帮助与关于」分组的版本信息下方，
         // 不再用独立二级页。
-        if ("帮助与关于".equals(curTitle)) drawAboutInline(c, menuX, ry + groupItems.size() * rh, menuW);
+        if ("帮助与关于".equals(curTitle)) drawAboutInline(c, menuX, ry + groupItems.size() * rh - mainScroll, menuW);
+        c.restoreToCount(clipSave);
+        drawScrollArrows(c, menuX + menuW, viewTop, viewBot, mainScroll, maxScroll);
     }
 
     /** V10.59/T2：关于项目文本内嵌到帮助与关于分组底部（卡片 + 灰色说明文字）。 */
@@ -1608,6 +1620,22 @@ final class SettingsScreen extends Screen {
         return cur;
     }
 
+    /** 右栏子菜单：保证当前 focusIdx 所在行在可视区内。 */
+    private void scrollMainIntoView(float contentTop) {
+        if (mainLeft || mode != M_MAIN) return;
+        List<Integer> groupItems = new ArrayList<Integer>();
+        for (int k = 0; k < focusables.size(); k++) {
+            int idx = focusables.get(k);
+            if (items.get(idx).group == mainGroup) groupItems.add(idx);
+        }
+        int k = groupItems.indexOf(focusIdx);
+        if (k < 0) return;
+        float viewTop = contentTop;
+        float viewBot = panelBottom - Ui.dpf(12);
+        float itemTop = contentTop + Ui.dpf(4) + Ui.dpf(20) + k * Ui.dpf(ROW_H);
+        mainScroll = scrollIntoView(mainScroll, itemTop, Ui.dpf(ROW_H), viewTop, viewBot);
+    }
+
     /** V10.55：画一个橙色实心小三角箭头（up=true 朝上，否则朝下）。 */
     private void drawTriArrow(Canvas c, float cx, float cy, boolean up, float size) {
         Path p = new Path();
@@ -1847,19 +1875,27 @@ final class SettingsScreen extends Screen {
                 if (mainLeft) {
                     mainGroup = Math.max(0, mainGroup - 1);
                     focusIdx = groupFirstFocus(mainGroup);
-                } else if (focusIdx > groupFirstFocus(mainGroup)) focusIdx--;
+                    mainScroll = 0;
+                } else if (focusIdx > groupFirstFocus(mainGroup)) {
+                    focusIdx--;
+                    scrollMainIntoView(panelTop() + Ui.dpf(58));
+                }
                 invalidate(); return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
                 if (mainLeft) {
                     mainGroup = Math.min(gc - 1, mainGroup + 1);
                     focusIdx = groupFirstFocus(mainGroup);
-                } else if (focusIdx < groupLastFocus(mainGroup)) focusIdx++;
+                    mainScroll = 0;
+                } else if (focusIdx < groupLastFocus(mainGroup)) {
+                    focusIdx++;
+                    scrollMainIntoView(panelTop() + Ui.dpf(58));
+                }
                 invalidate(); return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:
                 if (!mainLeft) { mainLeft = true; invalidate(); }
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                if (mainLeft) { mainLeft = false; invalidate(); }
+                if (mainLeft) { mainLeft = false; mainScroll = 0; invalidate(); }
                 return true;
             case KeyEvent.KEYCODE_BACK:
                 act.goHome(); return true;
@@ -1869,6 +1905,7 @@ final class SettingsScreen extends Screen {
                 if (mainLeft) {
                     // 左栏确定 → 进入右栏当前分组的首个菜单项
                     mainLeft = false;
+                    mainScroll = 0;
                     focusIdx = groupFirstFocus(mainGroup);
                     invalidate();
                 } else activate();

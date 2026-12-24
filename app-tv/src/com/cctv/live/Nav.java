@@ -98,7 +98,7 @@ final class Nav extends View {
         }
 
         // 底部说明
-        String l1 = "CCTV Live V" + appVersion();
+        String l1 = "CCTV Live V" + BuildInfo.TAG;
         String l2 = Channels.ALL.size() + " 路 · 明文";
         Ui.textLeft(c, l1, x + Ui.dpf(14), y + h - Ui.dpf(34), tFoot);
         Ui.textLeft(c, l2, x + Ui.dpf(14), y + h - Ui.dpf(19), tFoot);

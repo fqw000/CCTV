@@ -30,6 +30,23 @@ final class ChannelScreen extends Screen {
     /** V10.43：分组移动模式（长按确定键进入，左右移动，确定保存，返回取消）。 */
     private boolean moveMode = false;
     private List<String> moveCats = new ArrayList<String>();
+    /** 分组胶囊滚动平滑动画：当前值向目标值缓动，避免左右切分组时整排胶囊瞬间跳变。 */
+    private float chipScrollCur = 0f, chipScrollTarget = 0f;
+    private boolean chipScrolling = false;
+    private final Runnable chipScrollTick = new Runnable() {
+        public void run() {
+            if (!chipScrolling) return;
+            float d = chipScrollTarget - chipScrollCur;
+            if (Math.abs(d) < Ui.dpf(0.6f)) {
+                chipScrollCur = chipScrollTarget; chipScrolling = false;
+            } else {
+                chipScrollCur += d * 0.32f;
+                postDelayed(this, 16L);
+            }
+            invalidate();
+        }
+    };
+
     /** V10.45：焦点频道名跑马灯的帧刷新（仅在确有超宽名时运行，避免常态空转）。 */
     private boolean marqueeRunning = false;
     private final Runnable marqueeTick = new Runnable() {
@@ -323,6 +340,15 @@ final class ChannelScreen extends Screen {
             if (scrollX < 0f) scrollX = 0f;
             if (scrollX > totalW - gridW) scrollX = totalW - gridW;
         }
+        // 平滑缓动：首帧或布局跳变时直接对齐，否则逐帧逼近目标
+        if (!chipScrolling && Math.abs(scrollX - chipScrollCur) > Ui.dpf(220)) chipScrollCur = scrollX;
+        chipScrollTarget = scrollX;
+        if (Math.abs(scrollX - chipScrollCur) > Ui.dpf(0.6f) && !chipScrolling) {
+            chipScrolling = true;
+            removeCallbacks(chipScrollTick);
+            postDelayed(chipScrollTick, 16L);
+        }
+        scrollX = chipScrollCur;
         int clipSave = c.save();
         c.clipRect(gridX, chipY - Ui.dpf(4), contentRight, chipY + chipH + Ui.dpf(4));
         float cx = gridX - scrollX;
@@ -565,11 +591,7 @@ final class ChannelScreen extends Screen {
                     afterMoveSilent();
                     return true;
                 case KeyEvent.KEYCODE_MENU:
-                    // V10.45：分组栏不再收藏当前频道（那是频道块 MENU 的职责）。
-                    // 焦点在「播放列表自带的分组」（排除 搜索/收藏/全部）时，MENU = 隐藏/恢复该分组，
-                    // 与 设置-播放列表-分组与频道管理 的隐藏等价。
-                    if (e != null && e.getRepeatCount() > 0) return true;
-                    toggleChipGroupHide();
+                    // 分组栏 MENU 隐藏分组功能易无操作，已取消（隐藏分组统一走 设置-播放列表-分组与频道管理）
                     return true;
                 default:
                     return false;

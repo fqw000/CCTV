@@ -144,7 +144,7 @@ final class HomeScreen extends Screen {
 
         // 启动后 1 分钟内在右下角显示版本行（V10.28：字符串去掉斜杠）
         if (act.versionLineVisible()) {
-            String v = "V" + appVersion() + " @wangqifei.eu.org";
+            String v = "V" + BuildInfo.TAG + " @wangqifei.eu.org";
             c.drawText(v, W - Ui.dpf(26) - tHint.measureText(v), H - Ui.dpf(26), tHint);
         }
     }

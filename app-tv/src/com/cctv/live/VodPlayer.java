@@ -29,7 +29,8 @@ final class VodPlayer {
 
     private final Context ctx;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private Media3Player player;
+    private PlaybackCore player;
+    private int coreType = Prefs.CORE_MEDIA3;
     private Listener listener;
     private String contentKey = "";
     private boolean prepared = false;
@@ -57,10 +58,19 @@ final class VodPlayer {
 
     VodPlayer(Context c) { ctx = c; }
 
+    /** 指定播放内核（系统/IJK/Media3），三内核均支持 VOD 能力。 */
+    void setCore(int type) { coreType = type; }
+
+    private PlaybackCore createCore(int type) {
+        if (type == Prefs.CORE_SYSTEM) return new SystemCore(ctx);
+        if (type == Prefs.CORE_IJK) return new IjkCore(ctx);
+        return new Media3Core(ctx);
+    }
+
     void setListener(Listener l) { listener = l; }
 
-    /** 播放器 View（TextureView），由调用方 addView 到 root 才能在屏幕上渲染。 */
-    android.view.View getView() { return player; }
+    /** 播放器 View，由调用方 addView 到 root 才能在屏幕上渲染。 */
+    android.view.View getView() { return player == null ? null : player.getView(); }
 
     /** 开始播放一个 VOD URL。headers 为 "K: V|K2: V2" 串。 */
     void open(String key, String url, String headers) {
@@ -68,28 +78,22 @@ final class VodPlayer {
         contentKey = key == null ? "" : key;
         prepared = false;
         endedNotified = false;
-        player = new Media3Player(ctx);
-        player.setListener(new Media3Player.Listener() {
-            public void onPrepared(int w, int h) {
+        player = createCore(coreType);
+        player.setListener(new PlaybackCore.Listener() {
+            public void onPrepared(int w, int h, long d) {
                 prepared = true;
-                // VOD 识别数据：duration 稳定正值=VOD；TIME_UNSET/负值=直播或尚未解析完。
-                long d = player.duration();
                 Diag.step("VOD 识别 duration=" + d + " → " + (d > 0 ? "点播流" : "非点播/未定"));
-                // 续播：从记忆位置起播
                 long saved = savedPosition();
-                if (saved > 0) player.seekTo(saved);
+                if (saved > 0 && d > 0 && saved < d - 30000L) player.seekTo(saved);
                 if (listener != null) listener.onPrepared(w, h);
             }
             public void onFirstFrame() { if (listener != null) listener.onFirstFrame(); }
-            public void onBuffering(boolean on) { /* VOD POC 不展示缓冲细节 */ }
-            public void onError(int code, String message) {
-                if (listener != null) listener.onError("VOD 错误 " + code + "：" + message);
-            }
+            public void onBuffering(boolean on) { /* VOD 不单独展示缓冲 */ }
+            public void onError(String message) { if (listener != null) listener.onError("VOD 错误：" + message); }
+            public void onCompletion() { if (listener != null) listener.onEnded(); }
         });
         try {
-            // direct=false：让 Media3 按 URL 后缀判断（mp4→Progressive，m3u8→HLS）。
-            // 传 true 会强制走 HLS 分支，mp4 会被当 HLS 解析失败。
-            player.setDataSource(url, headers, false);
+            player.open(url, headers);
             player.start();
             ui.removeCallbacks(tick);
             ui.postDelayed(tick, TICK_MS);

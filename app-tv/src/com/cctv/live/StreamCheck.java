@@ -68,9 +68,9 @@ final class StreamCheck {
     }
 
     private static final Handler ui = new Handler(Looper.getMainLooper());
-    /** V10.51：IPTVChecker benchmark 用 16 并发；MiTV4A 是低端机，取 12 折中——
-     * 关键修复是让每个频道独立提交任务真并发（旧版把整循环塞进 1 个任务，实为串行）。 */
-    private static final ExecutorService POOL = Executors.newFixedThreadPool(12);
+    /** V10.61 高占用优化：MiTV4A 低端机把并发从 12 降到 6，
+     *  避免 258 路测速时 CPU 打满触发系统级卡顿/ANR；仍保持真并发（每频道独立任务）。 */
+    private static final ExecutorService POOL = Executors.newFixedThreadPool(6);
     private static final Map<String, String> RESULTS = new HashMap<String, String>();
     private static volatile boolean running = false;
     private static volatile boolean cancelRequested = false;
