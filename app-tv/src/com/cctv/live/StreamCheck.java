@@ -84,7 +84,8 @@ final class StreamCheck {
         // V10.59：分级缓存——启动时把本地持久化的测速结果加载进内存层，
         // 二次测速前（含隐藏失效频道、频道卡延迟回显）都直接命中内存，不再读文件。
         RESULTS.clear();
-        RESULTS.putAll(mapOf(K_RESULTS));
+        cachedPersisted = mapOf(K_RESULTS);
+        RESULTS.putAll(cachedPersisted);
     }
 
     /** 轻量偏好封装，避免与 Prefs 的默认 SharedPreferences 混放测速大批数据。 */
@@ -115,11 +116,19 @@ final class StreamCheck {
         return Integer.toHexString(url.hashCode());
     }
 
-    /** 读取某频道结果（内存优先，缺省从持久化恢复）。 */
+    /** 读取某频道结果（内存优先，缺省从持久化缓存恢复）。 */
     static Result resultOf(String key) {
         String v = RESULTS.get(key);
-        if (v == null) v = mapOf(K_RESULTS).get(key);
+        if (v == null) v = persistedResults().get(key);
         return decode(v);
+    }
+
+    /** V10.61 ANR 修复：持久化测速结果只解析一次并缓存，
+     *  避免切换播放列表 applyTable 逐频道 mapOf() 触发 258 次正则 split + 读盘。 */
+    private static Map<String, String> cachedPersisted = null;
+    private static Map<String, String> persistedResults() {
+        if (cachedPersisted == null) cachedPersisted = mapOf(K_RESULTS);
+        return cachedPersisted;
     }
 
     static boolean isAlive(String key) {
@@ -135,6 +144,7 @@ final class StreamCheck {
 
     static void clearAll() {
         RESULTS.clear();
+        cachedPersisted = null;
         Preferences.put(K_RESULTS, "");
         Preferences.put(K_TIME, "");
     }
@@ -309,13 +319,24 @@ final class StreamCheck {
 
     /* ==================== 持久化（key=v;;...，值=status,lat,code,line,time） ==================== */
 
+    /** V10.61 ANR 修复：手写逗号扫描替代 split(",") 正则（9590 路逐频道调用）。 */
     private static Result decode(String v) {
         if (v == null || v.length() == 0) return null;
         try {
-            String[] f = v.split(",");
-            if (f.length < 5) return null;
-            return new Result(Integer.parseInt(f[0]), Integer.parseInt(f[1]),
-                    Integer.parseInt(f[2]), Integer.parseInt(f[3]), Long.parseLong(f[4]));
+            int p0 = 0, p1 = v.indexOf(',', p0);
+            if (p1 < 0) return null;
+            int p2 = v.indexOf(',', p1 + 1);
+            if (p2 < 0) return null;
+            int p3 = v.indexOf(',', p2 + 1);
+            if (p3 < 0) return null;
+            int p4 = v.indexOf(',', p3 + 1);
+            if (p4 < 0) return null;
+            return new Result(
+                    Integer.parseInt(v.substring(p0, p1)),
+                    Integer.parseInt(v.substring(p1 + 1, p2)),
+                    Integer.parseInt(v.substring(p2 + 1, p3)),
+                    Integer.parseInt(v.substring(p3 + 1, p4)),
+                    Long.parseLong(v.substring(p4 + 1)));
         } catch (Exception e) { return null; }
     }
 
@@ -323,13 +344,20 @@ final class StreamCheck {
         return r.status + "," + r.latencyMs + "," + r.httpCode + "," + r.line + "," + r.checkedAt;
     }
 
+    /** V10.61 ANR 修复：手写 indexOf 扫描替代 String.split() 正则，
+     *  ITEM(";;")/PAIR("=") 都是纯字面串，无需正则引擎（低端机 258 路解析从秒级降到毫秒级）。 */
     private static Map<String, String> mapOf(String key) {
         Map<String, String> out = new HashMap<String, String>();
         String raw = Preferences.str(key, "");
         if (raw.length() == 0) return out;
-        for (String pair : raw.split(ITEM)) {
+        int from = 0, len = raw.length(), itemLen = ITEM.length();
+        while (from < len) {
+            int end = raw.indexOf(ITEM, from);
+            if (end < 0) end = len;
+            String pair = raw.substring(from, end);
             int i = pair.indexOf(PAIR);
             if (i > 0) out.put(pair.substring(0, i), pair.substring(i + 1));
+            from = end + itemLen;
         }
         return out;
     }
@@ -341,5 +369,6 @@ final class StreamCheck {
             sb.append(e.getKey()).append(PAIR).append(e.getValue());
         }
         Preferences.put(key, sb.toString());
+        if (K_RESULTS.equals(key)) cachedPersisted = m;   // 同步内存缓存
     }
 }
